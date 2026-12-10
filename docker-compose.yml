@@ -1,0 +1,34 @@
+services:
+  hideandseek:
+    build: .
+    image: hideandseek-map:local
+    container_name: hideandseek
+    restart: unless-stopped
+    # Nothing is required. An optional .env may hold tuning knobs
+    # (see "Self-hosting" in the README); it never holds secrets.
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      # Host port -> container port. cloudflared runs on the host network, so
+      # a tunnel's public hostname points at http://localhost:3133.
+      - "${HS_HOST_PORT:-3133}:8080"
+    volumes:
+      # Game state, presets and the OSM cache. The host directory must exist
+      # and be writable by 99:100 (on Unraid: a share created in the UI).
+      - "${HS_DATA_DIR:-/mnt/user/hideandseek}:/data"
+    user: "99:100"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+          pids: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

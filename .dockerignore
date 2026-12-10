@@ -1,0 +1,9 @@
+.git
+.github
+node_modules
+server/target
+server/data
+data
+tests
+*.md
+.env
