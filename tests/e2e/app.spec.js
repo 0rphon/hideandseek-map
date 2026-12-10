@@ -117,7 +117,123 @@ const savedMap = async (id) => (await stack.api(`presets/${id}`)).data;
 
 const lineEntry = (page, ref) =>
     page.locator('#busRouteList .radius-item').filter({ hasText: `Line ${ref}` });
-const stopDots = (page) => page.locator('.leaflet-routeStops-pane path');
+
+// ── What the map shows ────────────────────────────────────────────────────────
+// Lines, stations and the play area are painted on two canvases
+// (js/mapcanvas.js): 'baseCanvas' with the play area and the lines, and
+// 'topCanvas' with the station dots. There is no element per line or station
+// to ask, so the tests look at the pixels – found through the page layout
+// alone, so a canvas that is painted right but sits in the wrong place fails.
+
+// The pixel of a canvas at a place on the map, dx / dy screen pixels to the
+// right of / below it: [r, g, b, a]
+const pixel = (page, pane, [lat, lng], { dx = 0, dy = 0 } = {}) =>
+    page.evaluate(
+        ([pane, lat, lng, dx, dy]) => {
+            const canvas = document.querySelector(`.leaflet-${pane}-pane canvas`);
+            const box = canvas.getBoundingClientRect();
+            const frame = map.getContainer().getBoundingClientRect();
+            const at = map.latLngToContainerPoint([lat, lng]);
+            const x = ((frame.left + at.x + dx - box.left) * canvas.width) / box.width;
+            const y = ((frame.top + at.y + dy - box.top) * canvas.height) / box.height;
+            return [
+                ...canvas.getContext('2d').getImageData(Math.round(x), Math.round(y), 1, 1).data,
+            ];
+        },
+        [pane, lat, lng, dx, dy],
+    );
+
+// want: '#rrggbb' (opaque), ['#rrggbb', opacity], or null for "nothing painted"
+function pixelIs([r, g, b, a], want) {
+    if (want === null) return a === 0;
+    const [hex, opacity] = Array.isArray(want) ? want : [want, 1];
+    const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    // translucent colours come back from the canvas a little rounded
+    const slack = opacity === 1 ? 1 : 4;
+    return (
+        Math.abs(a - Math.round(opacity * 255)) <= slack &&
+        [r, g, b].every((v, i) => Math.abs(v - rgb[i]) <= slack)
+    );
+}
+
+// Painting follows a change with the next frame, hence the waiting
+async function expectPixel(page, pane, place, want, offset) {
+    await expect
+        .poll(
+            async () => {
+                const px = await pixel(page, pane, place, offset);
+                return pixelIs(px, want) ? 'as expected' : `rgba(${px.join(', ')})`;
+            },
+            { message: `${pane} at ${place}: ${JSON.stringify(want)}` },
+        )
+        .toBe('as expected');
+}
+
+// A station dot: filled, with a ring – the ring is `radius` pixels from the centre
+async function expectDot(page, place, { fill, ring }) {
+    const radius = await page.evaluate(() => routeStopStyle(map.getZoom()).radius);
+    await expectPixel(page, 'topCanvas', place, fill);
+    for (const [dx, dy] of [
+        [radius, 0],
+        [-radius, 0],
+        [0, radius],
+        [0, -radius],
+    ]) {
+        await expectPixel(page, 'topCanvas', place, ring, { dx, dy });
+    }
+}
+
+// The green border of a play area (drawn half on the dimming around the area)
+async function expectOutline(page, place) {
+    await expect
+        .poll(
+            async () => {
+                const [r, g, b, a] = await pixel(page, 'baseCanvas', place);
+                return a > 200 && g > r + 60 && g > b + 60 ? 'green' : `rgba(${[r, g, b, a]})`;
+            },
+            { message: `border of the play area at ${place}` },
+        )
+        .toBe('green');
+}
+
+// How many stations of the lines on the map have a dot painted on them.
+// 'stray pixels' when there is paint, but not on a station.
+const stopDots = (page) =>
+    page.evaluate(() => {
+        const canvas = document.querySelector('.leaflet-topCanvas-pane canvas');
+        const box = canvas.getBoundingClientRect();
+        const frame = map.getContainer().getBoundingClientRect();
+        const { data, width, height } = canvas
+            .getContext('2d')
+            .getImageData(0, 0, canvas.width, canvas.height);
+        let dots = 0;
+        for (const item of Object.values(busRouteItems)) {
+            for (const stop of item.stops ?? []) {
+                const at = map.latLngToContainerPoint([stop.lat, stop.lng]);
+                const x = Math.round(((frame.left + at.x - box.left) * width) / box.width);
+                const y = Math.round(((frame.top + at.y - box.top) * height) / box.height);
+                if (x < 0 || y < 0 || x >= width || y >= height) continue;
+                if (data[4 * (y * width + x) + 3] === 255) dots++;
+            }
+        }
+        if (dots === 0) {
+            for (let i = 3; i < data.length; i += 4) if (data[i]) return 'stray pixels';
+        }
+        return dots;
+    });
+const expectStopDots = (page, count) => expect.poll(() => stopDots(page)).toBe(count);
+
+// Where a place on the map is on the screen, for real mouse clicks
+const screenPoint = (page, [lat, lng]) =>
+    page.evaluate(
+        ([lat, lng]) => {
+            const frame = map.getContainer().getBoundingClientRect();
+            const at = map.latLngToContainerPoint([lat, lng]);
+            return { x: frame.left + at.x, y: frame.top + at.y };
+        },
+        [lat, lng],
+    );
+const popup = (page) => page.locator('.leaflet-popup-content');
 const line = (page, ref) =>
     page.evaluate((r) => {
         const item = Object.values(busRouteItems).find((i) => i.ref === r);
@@ -163,21 +279,28 @@ test('an empty server opens in the map maker; a line gets one dot per station; t
     await chooseCity(page, 'Berlin');
     await addLine(page, 'U2');
     await expect(lineEntry(page, 'U2')).toContainText('29 stations');
-    await expect(stopDots(page)).toHaveCount(29);
-    // Dots are drawn in the line colour on a white fill
-    const dot = stopDots(page).first();
-    await expect(dot).toHaveAttribute('fill', '#ffffff');
-    await expect(dot).toHaveAttribute('stroke', (await line(page, 'U2')).color);
-
-    // Station popup names the station and the line
-    await page.evaluate(() => {
-        const item = Object.values(busRouteItems)[0];
-        item.stopLayers
-            .find((l) => l.getPopup().getContent().includes('Alexanderplatz'))
-            .openPopup();
+    await expectStopDots(page, 29);
+    // Dots are drawn in the line colour on a white fill, on top of the line
+    const { color } = await line(page, 'U2');
+    const alex = await page.evaluate(() => {
+        const stop = Object.values(busRouteItems)[0].stops.find((s) =>
+            /Alexanderplatz/.test(s.name),
+        );
+        return [stop.lat, stop.lng];
     });
-    await expect(page.locator('.leaflet-popup-content')).toContainText('Alexanderplatz');
-    await expect(page.locator('.leaflet-popup-content')).toContainText('Line U2');
+    // (looked at a little closer: seen from far away, the ring of a dot is
+    // thinner than the pixel the test reads)
+    await page.evaluate(() => void map.setZoom(12, { animate: false }));
+    await expectDot(page, alex, { fill: '#ffffff', ring: color });
+    await expectPixel(page, 'baseCanvas', alex, [color, 0.85]);
+
+    // A click on the station: its popup names the station and the line
+    const at = await screenPoint(page, alex);
+    await page.mouse.click(at.x, at.y);
+    await expect(popup(page).locator('.popup-name')).toContainText('Alexanderplatz');
+    await expect(popup(page).locator('.popup-line')).toHaveText(['U2']);
+    // … and nothing more: the radius centre belongs to a game
+    expect(await page.evaluate(() => clickedPoint)).toBeNull();
 
     // Not saved: nothing on the server, but the draft is kept in this browser …
     await expect(page.locator('#mapStatus')).toHaveText('New map – not saved yet');
@@ -189,7 +312,7 @@ test('an empty server opens in the map maker; a line gets one dot per station; t
     await reload(page);
     expect(await mode(page)).toBe('maker');
     await expect(lineEntry(page, 'U2')).toContainText('29 stations');
-    await expect(stopDots(page)).toHaveCount(29);
+    await expectStopDots(page, 29);
     await expect(page.locator('#mapStatus')).toHaveText('New map – not saved yet');
     expect(stack.mock.routeCalls('U2')).toBe(1);
 });
@@ -200,25 +323,25 @@ test('station dots can be hidden and shown; removing the line removes them', asy
     const page = await open(browser);
     await chooseCity(page, 'Berlin');
     await addLine(page, 'U2');
-    await expect(stopDots(page)).toHaveCount(29);
+    await expectStopDots(page, 29);
 
     await page.uncheck('#routeStopsToggle');
-    await expect(stopDots(page)).toHaveCount(0);
+    await expectStopDots(page, 0);
     // The choice is remembered on this device
     await expect
         .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('hs.maker'))?.state.route))
         .toEqual(['U2']);
     await reload(page);
     await expect(lineEntry(page, 'U2')).toContainText('29 stations');
-    await expect(stopDots(page)).toHaveCount(0);
+    await expectStopDots(page, 0);
     await openSection(page, 'sec_busroutes');
     await expect(page.locator('#routeStopsToggle')).not.toBeChecked();
 
     await page.check('#routeStopsToggle');
-    await expect(stopDots(page)).toHaveCount(29);
+    await expectStopDots(page, 29);
 
     await lineEntry(page, 'U2').locator('[data-act="remove"]').click();
-    await expect(stopDots(page)).toHaveCount(0);
+    await expectStopDots(page, 0);
     await expect(page.locator('#busRouteList .radius-item')).toHaveCount(0);
 });
 
@@ -260,7 +383,7 @@ test('choosing a city lists its rail lines; ticking draws a line, unticking remo
     // Tick → the line and its stations are drawn, exactly like a typed line
     await lineTick(page, 'U2').check();
     await expect(lineEntry(page, 'U2')).toContainText('29 stations');
-    await expect(stopDots(page)).toHaveCount(29);
+    await expectStopDots(page, 29);
     await expect(lineGroup(page, 'subway').locator('.rc-count')).toHaveText('1 / 2');
     const { color } = await line(page, 'U2');
     expect(await lineChip(page, 'U2').evaluate((el) => el.style.getPropertyValue('--line'))).toBe(
@@ -270,7 +393,7 @@ test('choosing a city lists its rail lines; ticking draws a line, unticking remo
     // Untick → gone
     await lineTick(page, 'U2').uncheck();
     await expect(page.locator('#busRouteList .radius-item')).toHaveCount(0);
-    await expect(stopDots(page)).toHaveCount(0);
+    await expectStopDots(page, 0);
 
     // "All" ticks the whole group
     const all = lineGroup(page, 'subway').locator('input[data-all]');
@@ -373,7 +496,7 @@ test('a line that fails while a saved map is opened is retried, never dropped', 
     await expect(lineEntry(page, 'U8')).toContainText('3 stations');
     expect((await line(page, 'U8')).retries).toBe(1);
     expect(stack.mock.routeCalls('U8')).toBe(4);
-    await expect(stopDots(page)).toHaveCount(32);
+    await expectStopDots(page, 32);
     // The failure never counted as a change to the map
     await expect(page.locator('#mapStatus')).toHaveText('Saved on the server');
     expect((await savedMap(id)).state.route).toEqual(['U2', 'U8']);
@@ -656,7 +779,7 @@ test('switching to play and back keeps the unsaved map; the mode is remembered',
     await expect(page.locator('#gamePanel')).toContainText('No game is running');
     await expect(page.locator('#gamePanel')).toContainText('Build one in the map maker');
     expect(await state(page)).toMatchObject({ city: '', route: [] });
-    await expect(stopDots(page)).toHaveCount(0);
+    await expectStopDots(page, 0);
     for (const hidden of ['#cityInput', '#makerSection', '#busRouteList']) {
         await expect(page.locator(hidden)).toBeHidden();
     }
@@ -703,79 +826,325 @@ test('parts of lines and stations outside the play area are grey', async ({ brow
     await expect(lineEntry(page, 'U8')).toContainText('3 stations');
 
     const GREY = '#8b949e';
+    const GREY_FILL = '#d0d7de';
+    const NORD = [52.5, 13.4];
+    const MITTE = [52.49, 13.41];
+    const SUED = [52.48, 13.42];
+    const NEAR_NORD = [52.4975, 13.4025]; // on the line, 0.3 km from the first station
+    const NEAR_SUED = [52.485, 13.415]; // on the line, between the 2nd and 3rd station
     const drawn = () =>
         page.evaluate(() => {
             const item = Object.values(busRouteItems)[0];
+            const place = (xy, i) => map.unproject([xy[2 * i] * 256, xy[2 * i + 1] * 256], 0);
+            const ends = (path) => [place(path.xy, 0), place(path.xy, path.xy.length / 2 - 1)];
+            const inside = item.geom.inside.map(ends);
+            const outside = item.geom.outside.map(ends);
             return {
                 color: item.color,
-                lines: item.layers.map((l) => l.options.color),
+                parts: [inside.length, outside.length],
                 // by station, north to south
-                stops: item.stopLayers
-                    .map((l) => [l.getLatLng().lat, l.options.color, l.options.fillColor])
-                    .sort((a, b) => b[0] - a[0]),
+                stops: item.stops.map((s) => [s.lat, s.inside]).sort((a, b) => b[0] - a[0]),
+                // where the coloured part ends and the grey part goes on
+                cutMetres: inside[0] && map.distance([52.5, 13.4], inside[0][1]),
+                joined: !!outside[0] && inside[0][1].equals(outside[0][0]),
             };
         });
 
     let d = await drawn();
-    expect(d.lines.sort()).toEqual([GREY, d.color].sort());
+    expect(d.parts).toEqual([1, 1]);
     expect(d.stops).toEqual([
-        [52.5, d.color, '#ffffff'],
-        [52.49, GREY, '#d0d7de'],
-        [52.48, GREY, '#d0d7de'],
+        [52.5, true],
+        [52.49, false],
+        [52.48, false],
     ]);
-    // … and that is what is on the screen
-    await expect(page.locator(`.leaflet-overlay-pane path[stroke="${GREY}"]`)).toHaveCount(1);
-    await expect(page.locator(`.leaflet-overlay-pane path[stroke="${d.color}"]`)).toHaveCount(1);
-    await expect(page.locator(`.leaflet-routeStops-pane path[stroke="${GREY}"]`)).toHaveCount(2);
     // The line changes colour exactly on the border of the play area
-    const cut = await page.evaluate(() => {
-        const item = Object.values(busRouteItems)[0];
-        const inside = item.layers.find((l) => !l.hsOutside).getLatLngs()[0];
-        const outside = item.layers.find((l) => l.hsOutside).getLatLngs()[0];
-        return {
-            metres: map.distance(L.latLng(52.5, 13.4), inside.at(-1)),
-            joined: inside.at(-1).equals(outside[0]),
-        };
-    });
-    expect(cut.metres).toBeGreaterThan(780);
-    expect(cut.metres).toBeLessThan(801);
-    expect(cut.joined).toBe(true);
+    expect(d.cutMetres).toBeGreaterThan(780);
+    expect(d.cutMetres).toBeLessThan(801);
+    expect(d.joined).toBe(true);
+
+    // … and that is what is on the screen
+    await page.evaluate(
+        () =>
+            void map.fitBounds(
+                [
+                    [52.476, 13.396],
+                    [52.504, 13.424],
+                ],
+                { animate: false },
+            ),
+    );
+    const looks = async (color) => {
+        await expectStopDots(page, 3);
+        await expectDot(page, NORD, { fill: '#ffffff', ring: color });
+        await expectDot(page, MITTE, { fill: GREY_FILL, ring: GREY });
+        await expectDot(page, SUED, { fill: GREY_FILL, ring: GREY });
+        await expectPixel(page, 'baseCanvas', NEAR_NORD, [color, 0.85]);
+        // grey, on the dimming of everything outside the play area
+        const px = await pixel(page, 'baseCanvas', NEAR_SUED);
+        expect(px[3]).toBeGreaterThan(200);
+        expect(Math.max(...px.slice(0, 3)) - Math.min(...px.slice(0, 3))).toBeLessThan(40);
+    };
+    await looks(d.color);
 
     // Another colour palette recolours the inside only
     await page.evaluate(() => setColorMode('colorblind'));
     const cb = await drawn();
     expect(cb.color).not.toBe(d.color);
-    expect(cb.lines.sort()).toEqual([GREY, cb.color].sort());
-    expect(cb.stops[0]).toEqual([52.5, cb.color, '#ffffff']);
-    expect(cb.stops[2]).toEqual([52.48, GREY, '#d0d7de']);
+    expect(cb.parts).toEqual([1, 1]);
+    await looks(cb.color);
 
     // Without a play area nothing is outside …
     await openSection(page, 'sec_gamezone');
     await page.locator('#gzList [data-act="remove"]').click();
-    await expect.poll(async () => (await drawn()).lines).toEqual([cb.color]);
+    await expect.poll(async () => (await drawn()).parts).toEqual([1, 0]);
     d = await drawn();
-    expect(d.stops.every(([, stroke, fill]) => stroke === d.color && fill === '#ffffff')).toBe(
-        true,
-    );
+    expect(d.stops.every(([, inside]) => inside)).toBe(true);
+    for (const station of [NORD, MITTE, SUED]) {
+        await expectDot(page, station, { fill: '#ffffff', ring: d.color });
+    }
+    await expectPixel(page, 'baseCanvas', NEAR_SUED, [d.color, 0.85]);
 
     // … and an area that holds the whole line leaves it coloured
     await page.fill('#gzInput', 'Berlin');
     await page.press('#gzInput', 'Enter');
     await expect(page.locator('#gzList .radius-item')).toHaveCount(1);
-    await expect.poll(async () => (await drawn()).lines).toEqual([d.color]);
+    await expect.poll(async () => (await drawn()).parts).toEqual([1, 0]);
 
     // The same holds during a game (the saved map still has the small circle)
     await switchMode(page, 'play');
     await startGame(page, 'Grau', 'pw');
     await expect(lineEntry(page, 'U8')).toContainText('3 stations');
+    await expect.poll(async () => (await drawn()).parts).toEqual([1, 1]);
     // (a line drawn anew takes the next colour of the palette)
-    await expect
-        .poll(async () => {
-            const g = await drawn();
-            return g.lines.length === 2 && g.lines.includes(GREY) && g.lines.includes(g.color);
-        })
-        .toBe(true);
-    await expect(page.locator(`.leaflet-routeStops-pane path[stroke="${GREY}"]`)).toHaveCount(2);
+    d = await drawn();
+    expect(d.stops.map(([, inside]) => inside)).toEqual([true, false, false]);
+});
+
+// ── Stations and lines on the map ─────────────────────────────────────────────
+const KIEZ_VIEW = [
+    [52.476, 13.396],
+    [52.504, 13.424],
+];
+const showKiez = (page) =>
+    page.evaluate((box) => void map.fitBounds(box, { animate: false }), KIEZ_VIEW);
+
+test('a station shows its lines, whether it is in the play area and coordinates to copy; in a game a click on it is the exact radius centre', async ({
+    browser,
+}) => {
+    // Two lines with the same three stations; the play area is a circle of
+    // 0.8 km around the first of them
+    await createMap('Kiez', { route: ['U8', 'S1'], gz: ['c:52.50000,13.40000,0.8,Kiez'] });
+    const page = await open(browser);
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await startGame(page, 'Stationen', 'pw');
+    await expect(lineEntry(page, 'U8')).toContainText('3 stations');
+    await expect(lineEntry(page, 'S1')).toContainText('3 stations');
+    await showKiez(page);
+    await expectStopDots(page, 6);
+
+    // The mouse pointer turns into a hand and the station says its name
+    const nord = await screenPoint(page, [52.5, 13.4]);
+    await page.mouse.move(nord.x + 3, nord.y - 2);
+    await expect(page.locator('#map')).toHaveClass(/hs-route-hover/);
+    await expect(page.locator('.leaflet-tooltip')).toHaveText('S1 Nord');
+
+    // A click that is a little off still means the station
+    await page.mouse.click(nord.x + 3, nord.y - 2);
+    await expect(popup(page).locator('.popup-name')).toContainText('S1 Nord');
+    await expect(popup(page).locator('.popup-line')).toHaveText(['U8', 'S1']);
+    await expect(popup(page).locator('.popup-zone')).toHaveText('✓ Inside the play area');
+    await expect(popup(page).locator('.popup-coords')).toContainText('52.50000, 13.40000');
+    // … and counts exactly at the station: that is the radius centre now
+    expect(await page.evaluate(() => [clickedPoint.lat, clickedPoint.lng])).toEqual([52.5, 13.4]);
+    await expect(page.locator('#status')).toHaveText('Centre: S1 Nord');
+    await expect(page.locator('#clickCoords')).toContainText('52.500000');
+
+    // Copy puts the coordinates on the clipboard; the popup stays
+    await popup(page).getByRole('button', { name: 'Copy' }).click();
+    await expect(page.locator('#status')).toHaveText('Copied: 52.50000, 13.40000');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('52.50000, 13.40000');
+    await expect(popup(page)).toBeVisible();
+    expect(await page.evaluate(() => [clickedPoint.lat, clickedPoint.lng])).toEqual([52.5, 13.4]);
+
+    // A station outside the play area says so; one without a name is a "Stop"
+    const mitte = await screenPoint(page, [52.49, 13.41]);
+    await page.mouse.click(mitte.x, mitte.y);
+    await expect(popup(page).locator('.popup-name')).toContainText('S1 Mitte');
+    await expect(popup(page).locator('.popup-zone')).toHaveText('✗ Outside the play area');
+    await expect(popup(page).locator('.popup-coords')).toContainText('52.49000, 13.41000');
+    const sued = await screenPoint(page, [52.48, 13.42]);
+    await page.mouse.click(sued.x, sued.y);
+    await expect(popup(page).locator('.popup-name')).toContainText('Stop');
+    await expect(page.locator('#status')).toHaveText('Centre: Stop');
+
+    // Beside the lines the map is the map: no hand, and a click closes the popup
+    const beside = await screenPoint(page, [52.5, 13.42]);
+    await page.mouse.move(beside.x, beside.y);
+    await expect(page.locator('#map')).not.toHaveClass(/hs-route-hover/);
+    await page.mouse.click(beside.x, beside.y);
+    await expect(page.locator('.leaflet-popup')).toHaveCount(0);
+
+    // Between two stations it is the line that answers
+    const between = await screenPoint(page, [52.485, 13.415]);
+    await page.mouse.move(between.x, between.y);
+    await expect(page.locator('#map')).toHaveClass(/hs-route-hover/);
+    await expect(page.locator('.leaflet-tooltip')).toHaveCount(0);
+    await page.mouse.click(between.x, between.y);
+    await expect(popup(page).locator('.popup-name')).toContainText('Line S1');
+    await expect(popup(page)).toContainText('S1: Nord => Süd');
+    await expect(popup(page).locator('.popup-coords')).toHaveCount(0);
+    const centre = await page.evaluate(() => [clickedPoint.lat, clickedPoint.lng]);
+    expect(centre[0]).toBeCloseTo(52.485, 3);
+    expect(centre[1]).toBeCloseTo(13.415, 3);
+    await page.mouse.click(beside.x, beside.y);
+    await expect(page.locator('.leaflet-popup')).toHaveCount(0);
+
+    // Dragging the map with the pointer on a station moves the map – no popup
+    const before = await page.evaluate(() => map.getCenter().lng);
+    const grab = await screenPoint(page, [52.5, 13.4]);
+    await page.mouse.move(grab.x, grab.y);
+    await page.mouse.down();
+    await page.mouse.move(grab.x + 90, grab.y + 40, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(() => map.getCenter().lng)).toBeLessThan(before);
+    await expect(page.locator('.leaflet-popup')).toHaveCount(0);
+
+    // With the station dots switched off, the line is what is clicked there
+    await openSection(page, 'sec_busroutes');
+    await page.uncheck('#routeStopsToggle');
+    await expectStopDots(page, 0);
+    const again = await screenPoint(page, [52.5, 13.4]);
+    await page.mouse.click(again.x, again.y);
+    await expect(popup(page).locator('.popup-name')).toContainText('Line S1');
+});
+
+test('lines, stations and the play area stay in place while the map is zoomed, dragged and resized', async ({
+    browser,
+}) => {
+    // A rectangle around the first station; the line leaves it to the south
+    await createMap('Kiez', {
+        route: ['U8'],
+        gz: ['d:52.49500,13.39000;52.49500,13.41500;52.50500,13.41500;52.50500,13.39000'],
+    });
+    const page = await open(browser, { mode: 'maker' });
+    await pickMap(page, 'Kiez');
+    await expect(lineEntry(page, 'U8')).toContainText('3 stations');
+    const { color } = await line(page, 'U8');
+
+    const inPlace = async () => {
+        await expectDot(page, [52.5, 13.4], { fill: '#ffffff', ring: color });
+        await expectDot(page, [52.49, 13.41], { fill: '#d0d7de', ring: '#8b949e' });
+        await expectPixel(page, 'baseCanvas', [52.4975, 13.4025], [color, 0.85]); // the line
+        await expectPixel(page, 'baseCanvas', [52.503, 13.395], null); // in the area: clear
+        await expectPixel(page, 'baseCanvas', [52.4925, 13.395], ['#0d1117', 0.55]); // dimmed
+        await expectOutline(page, [52.5, 13.39]);
+        await expectOutline(page, [52.495, 13.4]);
+    };
+    const moved = (action) =>
+        page.evaluate(
+            (act) =>
+                new Promise((done) => {
+                    map.once('moveend', () => done(map.getZoom()));
+                    if (act === 'in') map.zoomIn(1);
+                    else map.setView([52.4975, 13.4], 14, { animate: false });
+                }),
+            action,
+        );
+
+    expect(await moved('start')).toBe(14);
+    await inPlace();
+
+    // Zoom buttons, double click, keyboard: an animated zoom step
+    expect(await moved('in')).toBe(15);
+    await inPlace();
+
+    // The mouse wheel, away from the middle of the map
+    const corner = await screenPoint(page, [52.502, 13.393]);
+    await page.mouse.move(corner.x, corner.y);
+    await page.mouse.wheel(0, 300);
+    await expect.poll(() => page.evaluate(() => map.getZoom())).toBeLessThan(15);
+    await inPlace();
+    await moved('start');
+
+    // While the map is dragged the picture goes along with it …
+    const hold = await screenPoint(page, [52.503, 13.41]);
+    await page.mouse.move(hold.x, hold.y);
+    await page.mouse.down();
+    await page.mouse.move(hold.x - 120, hold.y - 60, { steps: 6 });
+    await inPlace();
+    // … and far beyond what had been painted, the map is still complete
+    const centre = () => page.evaluate(() => map.getCenter().lng);
+    const lngBefore = await centre();
+    await page.mouse.move(hold.x - 760, hold.y - 60, { steps: 20 });
+    const lngNow = await centre();
+    expect(lngNow).toBeGreaterThan(lngBefore + 0.03);
+    await expectPixel(page, 'baseCanvas', [52.4975, lngNow + 0.01], ['#0d1117', 0.55]);
+    await expectStopDots(page, 3);
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    await expectPixel(
+        page,
+        'baseCanvas',
+        await page.evaluate(() => [map.getCenter().lat, map.getCenter().lng]),
+        ['#0d1117', 0.55],
+    );
+
+    // A window of another size
+    await moved('start');
+    await page.setViewportSize({ width: 1100, height: 640 });
+    await page.waitForTimeout(300);
+    await inPlace();
+});
+
+test('everything outside the play area is dimmed; areas that overlap add up', async ({
+    browser,
+}) => {
+    // Two rectangles that share a strip in the middle – one drawn clockwise,
+    // the other counter-clockwise
+    await createMap('Zwei Felder', {
+        gz: [
+            'd:52.49500,13.39000;52.50500,13.39000;52.50500,13.40800;52.49500,13.40800',
+            'd:52.49500,13.40200;52.49500,13.42000;52.50500,13.42000;52.50500,13.40200',
+        ],
+    });
+    const page = await open(browser, { mode: 'maker' });
+    await pickMap(page, 'Zwei Felder');
+    await expect(page.locator('#gzList .radius-item')).toHaveCount(2);
+    await page.evaluate(() => void map.setView([52.5, 13.405], 14, { animate: false }));
+
+    const DIM = ['#0d1117', 0.55];
+    const WEST_ONLY = [52.5, 13.395];
+    const BOTH = [52.5, 13.405];
+    const EAST_ONLY = [52.5, 13.415];
+    const NEITHER = [52.51, 13.405];
+    for (const allowed of [WEST_ONLY, BOTH, EAST_ONLY]) {
+        await expectPixel(page, 'baseCanvas', allowed, null);
+    }
+    await expectPixel(page, 'baseCanvas', NEITHER, DIM);
+    await expectOutline(page, [52.5, 13.39]);
+    // … which is also what the tools go by
+    expect(
+        await page.evaluate(
+            (places) => places.map(([lat, lng]) => gameZoneContains(lat, lng)),
+            [WEST_ONLY, BOTH, EAST_ONLY, NEITHER],
+        ),
+    ).toEqual([true, true, true, false]);
+
+    // One area less: what only it allowed is out
+    await openSection(page, 'sec_gamezone');
+    await page.locator('#gzList .radius-item').first().locator('[data-act="remove"]').click();
+    await expect(page.locator('#gzList .radius-item')).toHaveCount(1);
+    await expectPixel(page, 'baseCanvas', WEST_ONLY, DIM);
+    await expectPixel(page, 'baseCanvas', BOTH, null);
+    await expectPixel(page, 'baseCanvas', EAST_ONLY, null);
+    await expectPixel(page, 'baseCanvas', NEITHER, DIM);
+
+    // No play area: nothing is dimmed
+    await page.locator('#gzList [data-act="remove"]').click();
+    for (const place of [WEST_ONLY, BOTH, EAST_ONLY, NEITHER]) {
+        await expectPixel(page, 'baseCanvas', place, null);
+    }
 });
 
 // ══ Play ══════════════════════════════════════════════════════════════════════
@@ -789,7 +1158,7 @@ test('start a game on a saved map, join from a second device with the password, 
     await expect(a.locator('#gamePanel')).toContainText('No game is running');
     await startGame(a, 'Berlin Test', 'hunter2');
     await expect(lineEntry(a, 'U2')).toContainText('29 stations');
-    await expect(stopDots(a)).toHaveCount(29);
+    await expectStopDots(a, 29);
 
     // The map of a game is not edited here: no city, no play area, no line input
     await openSection(a, 'sec_busroutes');
@@ -813,7 +1182,7 @@ test('start a game on a saved map, join from a second device with the password, 
     await ready(b);
     await expect(b.locator('#gamePanel')).toContainText('Berlin Test');
     await expect(lineEntry(b, 'U2')).toContainText('29 stations');
-    await expect(stopDots(b)).toHaveCount(29);
+    await expectStopDots(b, 29);
 
     // A draws a radius → appears on B
     await a.evaluate(() => {
@@ -939,7 +1308,7 @@ test('a line that cannot be loaded stays part of the game for everyone and can b
     stack.mock.failRefs.delete('U8');
     await lineEntry(a, 'U8').locator('[data-act="retry"]').click();
     await expect(lineEntry(a, 'U8')).toContainText('3 stations');
-    await expect(stopDots(a)).toHaveCount(32);
+    await expectStopDots(a, 32);
 });
 
 test('the map of a running game can be changed; questions stay', async ({ browser }) => {
@@ -1127,6 +1496,27 @@ test('hiders see the map of the running game without the password, but none of i
         tent: [],
     });
     expect(await c.evaluate(() => gameZoneActive())).toBe(true);
+    // The hider checks their station: is it in the play area, and where exactly?
+    for (const [name, verdict] of [
+        ['Alexanderplatz', '✓ Inside the play area'],
+        ['Ruhleben', '✗ Outside the play area'],
+    ]) {
+        const place = await c.evaluate((n) => {
+            const stop = Object.values(busRouteItems)[0].stops.find((s) => s.name === n);
+            map.setView([stop.lat, stop.lng], 14, { animate: false });
+            return [stop.lat, stop.lng];
+        }, name);
+        const at = await screenPoint(c, place);
+        await c.mouse.click(at.x, at.y);
+        await expect(popup(c).locator('.popup-name')).toContainText(name);
+        await expect(popup(c).locator('.popup-zone')).toHaveText(verdict);
+        await expect(popup(c).locator('.popup-coords')).toContainText(
+            `${place[0].toFixed(5)}, ${place[1].toFixed(5)}`,
+        );
+        await expect(popup(c).getByRole('button', { name: 'Copy' })).toBeVisible();
+    }
+    // (a radius centre is a tool of the seekers)
+    expect(await c.evaluate(() => clickedPoint)).toBeNull();
     // … to look at, not to change, and without the tools of the seekers
     await expect(c.locator('summary[data-i18n="sec_busroutes"]')).toBeVisible();
     await expect(c.locator('summary[data-i18n="sec_radius"]')).toBeHidden();

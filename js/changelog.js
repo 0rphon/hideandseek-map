@@ -1,6 +1,26 @@
 const CHANGELOG = [
     {
         date: '2026-12-10',
+        text: "A big network no longer slows the map down: transit lines, stations and the play area are painted in one go instead of as thousands of single shapes – panning and zooming all of a city's lines stays smooth, also on a phone",
+    },
+    {
+        date: '2026-12-10',
+        text: 'Hiders can look at the map of the running game without the password – play area, lines and stations, none of the questions. Click a station to see whether it is inside the play area and to copy its exact coordinates',
+    },
+    {
+        date: '2026-12-10',
+        text: 'Stations: a click shows all lines that stop there; during a game it sets the radius centre exactly on the station',
+    },
+    {
+        date: '2026-12-10',
+        text: 'The map buttons (location, layers, boundaries, map style, print) are folded into one ⚙ menu; the +/- zoom buttons are gone (mouse wheel, pinch or double click)',
+    },
+    {
+        date: '2026-12-10',
+        text: 'Removing a question – or all of them – asks for confirmation first',
+    },
+    {
+        date: '2026-12-10',
         text: 'Two modes: build and save maps in the 🛠 map maker, play the shared game in ▶ Play. A game is started on a saved map; its map can be swapped for a corrected one without losing any question',
     },
     {

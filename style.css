@@ -273,10 +273,65 @@ button.danger:hover {
     margin-top: 2px;
 }
 .popup-coords {
-    color: #484f58;
-    font-size: 10px;
+    color: #8b949e;
+    font-size: 11px;
     font-family: monospace;
+    margin-top: 6px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    user-select: all;
+}
+.popup-copy {
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 5px;
+    background: transparent;
+    border: 1px solid #30363d;
+    color: #c9d1d9;
+    cursor: pointer;
+    user-select: none;
+}
+.popup-copy:hover {
+    border-color: #f0883e;
+    color: #f0883e;
+}
+/* The lines that stop at a station */
+.popup-lines {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
     margin-top: 4px;
+}
+.popup-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #c9d1d9;
+}
+.popup-line i {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+}
+.popup-zone {
+    margin-top: 5px;
+    font-size: 12px;
+    font-weight: 600;
+}
+.popup-zone.in {
+    color: #3fb950;
+}
+.popup-zone.out {
+    color: #f85149;
+}
+/* Mouse over a transit line or a station (painted on a canvas, busroutes.js) */
+.leaflet-container.hs-route-hover {
+    cursor: pointer;
 }
 .popup-routes {
     margin-top: 7px;

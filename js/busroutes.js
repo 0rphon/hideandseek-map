@@ -4,12 +4,16 @@
 let BUS_ROUTE_COLORS = COLOR_THEMES[colorMode].busRoute;
 
 // ── State ─────────────────────────────────────────────────────────────────────
-// id → { id, ref, name, color, relations, layers, stopLayers, stops, variants,
-//        state, problem, error, retries }
+// id → { id, ref, name, icon, color, chains, geom, bounds, stops, variants,
+//        variantNames, state, problem, error, retries }
 // state: 'loading' | 'ok' | 'failed'. A failed entry stays in the list (and in
 // the saved map state) so a flaky Overpass server never silently drops a line
 // from a map – it is retried automatically (busRouteAutoRetry) and by hand (↻).
 // problem: why it failed – 'error' (worth retrying) | 'notfound' | 'nogeom'.
+// chains:  the line as [[lat, lng], …] paths (mapgeom.js)
+// geom:    { inside, outside } – the chains cut at the border of the play
+//          area, as world paths ready to be painted
+// stops:   [{ name, lat, lng, x, y, inside }]
 let busRouteItems = {};
 let busRouteRefs = new Set();
 let busRouteCounter = 0;
@@ -17,6 +21,9 @@ let busRouteCounter = 0;
 // Parts of a line (and stations) outside the play area are drawn in this grey
 const ROUTE_OUTSIDE_COLOR = '#8b949e';
 const ROUTE_OUTSIDE_FILL = '#d0d7de';
+// Line widths in pixels
+const ROUTE_WEIGHT = 5;
+const ROUTE_OUTSIDE_WEIGHT = 4;
 
 // Automatic retries of lines that failed to load: how often per line, and the
 // pause before each round (a busy Overpass server needs a moment to recover).
@@ -64,141 +71,299 @@ out center tags;`;
 }
 
 // ── Line geometry from an Overpass result ─────────────────────────────────────
-// → [{ popup, ways: [[[lat, lng], …], …] }], one entry per route relation
-// (direction / branch). Kept on the item so the line can be redrawn whenever
-// the play area changes.
-function busRouteRelations(data) {
-    const relations = [];
-    (data.elements ?? []).forEach((el) => {
-        if (el.type !== 'relation') return;
-        const name = el.tags?.name ?? el.tags?.ref ?? '';
-        const icon = TRANSIT_ROUTE_ICONS[el.tags?.route] ?? '🚌';
-        const ways = [];
-        (el.members ?? []).forEach((m) => {
-            if (m.type !== 'way' || !m.geometry?.length) return;
+// → { chains, names }: the track of all directions and branches of the line,
+// every way once and joined into long paths, and the names of the variants.
+function busRouteGeometry(data) {
+    const ways = [];
+    const names = [];
+    for (const el of data.elements ?? []) {
+        if (el.type !== 'relation') continue;
+        let drawable = false;
+        for (const m of el.members ?? []) {
+            if (m.type !== 'way' || !m.geometry?.length) continue;
             // Platforms are members too – they are not part of the line
-            if (/platform/.test(m.role ?? '')) return;
-            ways.push(m.geometry.map((p) => [p.lat, p.lon]));
-        });
-        if (ways.length) {
-            relations.push({
-                popup: `<div class="popup-name">${icon} ${esc(name)}</div>`,
-                ways,
+            if (/platform/.test(m.role ?? '')) continue;
+            ways.push({
+                id: m.ref,
+                points: m.geometry.filter(Boolean).map((p) => [p.lat, p.lon]),
             });
+            drawable = true;
         }
-    });
-    return relations;
+        const name = el.tags?.name ?? el.tags?.ref ?? '';
+        if (drawable && name && !names.includes(name)) names.push(name);
+    }
+    return { chains: routeChains(ways), names };
 }
 
-// ── Draw a line: coloured inside the play area, grey outside ──────────────────
-// Replaces the item's line layers. Each relation becomes at most two
-// multi-polylines, however many pieces the play area's border cuts it into.
-function busRouteDrawLines(item) {
-    item.layers.forEach((l) => map.removeLayer(l));
-    item.layers = [];
-    const zoned = gameZoneActive();
-
-    for (const relation of item.relations) {
-        let inside = relation.ways;
-        let outside = [];
-        if (zoned) {
-            inside = [];
-            for (const way of relation.ways) {
-                const parts = splitPathByZone(way, gameZoneContains);
-                inside.push(...parts.inside);
-                outside.push(...parts.outside);
-            }
-        }
-        if (outside.length) {
-            const line = L.polyline(outside, {
-                color: ROUTE_OUTSIDE_COLOR,
-                weight: 4,
-                opacity: 0.75,
-            });
-            line.hsOutside = true;
-            item.layers.push(line.bindPopup(relation.popup));
-        }
-        if (inside.length) {
-            const line = L.polyline(inside, { color: item.color, weight: 5, opacity: 0.85 });
-            item.layers.push(line.bindPopup(relation.popup));
+// ── Cut a line at the border of the play area ─────────────────────────────────
+// Fills item.geom (and the stations' inside flags) from item.chains. Done when
+// the line arrives and again whenever the play area changes.
+function busRouteBuildGeom(item) {
+    let inside = item.chains;
+    let outside = [];
+    if (gameZoneActive()) {
+        inside = [];
+        for (const chain of item.chains) {
+            const parts = splitPathByZone(chain, gameZoneContains);
+            for (const part of parts.inside) inside.push(part);
+            for (const part of parts.outside) outside.push(part);
         }
     }
-    item.layers.forEach((l) => l.addTo(map));
+    item.geom = { inside: inside.map(worldPath), outside: outside.map(worldPath) };
+    for (const stop of item.stops) stop.inside = gameZoneContains(stop.lat, stop.lng);
+    item.stopsInside = item.stops.filter((stop) => stop.inside);
+    item.stopsOutside = item.stops.filter((stop) => !stop.inside);
 }
 
-// ── Render one dot per station ────────────────────────────────────────────────
-// White dot with a ring in the line colour, drawn in its own pane above all
-// route lines so a later line never paints over an earlier line's stations.
-// The dots shrink when zoomed out, so a whole network stays readable.
-function routeStopStyle() {
-    const z = map.getZoom();
-    if (z >= 14) return { radius: 6, weight: 3 };
-    if (z >= 12) return { radius: 5, weight: 2.5 };
-    if (z >= 11) return { radius: 4, weight: 2 };
+// ── Painting (called by the two canvases of mapcanvas.js) ─────────────────────
+// The lines that are on the map, in the order they were added
+function busRoutesDrawn() {
+    return Object.values(busRouteItems).filter((item) => item.state === 'ok');
+}
+
+// Grey parts first, so that a line never disappears under another line's
+// stretch outside the play area.
+function busRoutePaintLines(ctx, view) {
+    const items = busRoutesDrawn();
+    for (const item of items) {
+        canvasPaintPaths(ctx, view, item.geom.outside, {
+            color: ROUTE_OUTSIDE_COLOR,
+            weight: ROUTE_OUTSIDE_WEIGHT,
+            opacity: 0.75,
+        });
+    }
+    for (const item of items) {
+        canvasPaintPaths(ctx, view, item.geom.inside, {
+            color: item.color,
+            weight: ROUTE_WEIGHT,
+            opacity: 0.85,
+        });
+    }
+}
+
+// One dot per station: white with a ring in the line colour, grey outside the
+// play area. The dots shrink when zoomed out, so a whole network stays readable.
+function routeStopStyle(zoom) {
+    if (zoom >= 14) return { radius: 6, weight: 3 };
+    if (zoom >= 12) return { radius: 5, weight: 2.5 };
+    if (zoom >= 11) return { radius: 4, weight: 2 };
     return { radius: 3, weight: 1.5 };
 }
 
-map.on('zoomend', () => {
-    const style = routeStopStyle();
-    Object.values(busRouteItems).forEach((item) =>
-        item.stopLayers.forEach((l) => {
-            l.setRadius(style.radius);
-            l.setStyle({ weight: style.weight });
-        }),
-    );
-});
-
-// Ring in the line colour – or grey for a station outside the play area
-function busRouteStyleStops(item) {
-    item.stopLayers.forEach((marker) => {
-        const { lat, lng } = marker.getLatLng();
-        const inside = gameZoneContains(lat, lng);
-        marker.setStyle({
-            color: inside ? item.color : ROUTE_OUTSIDE_COLOR,
-            fillColor: inside ? '#ffffff' : ROUTE_OUTSIDE_FILL,
+function busRoutePaintStops(ctx, view) {
+    if (!showRouteStops) return;
+    const style = routeStopStyle(view.zoom);
+    for (const item of busRoutesDrawn()) {
+        canvasPaintDots(ctx, view, item.stopsOutside, {
+            ...style,
+            color: ROUTE_OUTSIDE_COLOR,
+            fill: ROUTE_OUTSIDE_FILL,
         });
-    });
+        canvasPaintDots(ctx, view, item.stopsInside, {
+            ...style,
+            color: item.color,
+            fill: '#ffffff',
+        });
+    }
 }
 
-// The play area changed: redraw every line and restyle every station.
+baseCanvasPainters.push(busRoutePaintLines);
+topCanvasPainters.push(busRoutePaintStops);
+
+function busRoutesRedraw() {
+    baseCanvas.redraw();
+    topCanvas.redraw();
+}
+
+// The play area changed: cut every line again.
 // Several areas usually arrive in one go (a saved map), hence the timer.
 let _routeZoneTimer = null;
 function busRoutesZoneChanged() {
     clearTimeout(_routeZoneTimer);
     _routeZoneTimer = setTimeout(() => {
-        Object.values(busRouteItems).forEach((item) => {
-            if (item.state !== 'ok') return;
-            busRouteDrawLines(item);
-            busRouteStyleStops(item);
-        });
+        busRoutesDrawn().forEach(busRouteBuildGeom);
+        busRoutesRedraw();
     }, 0);
 }
 
-function renderRouteStops(item, icon) {
-    const style = routeStopStyle();
-    return item.stops.map((stop) => {
-        const name = stop.name || t('route_stop_unnamed');
-        const marker = L.circleMarker([stop.lat, stop.lng], {
-            pane: 'routeStops',
-            ...style,
-            color: item.color,
-            opacity: 1,
-            fillColor: '#ffffff',
-            fillOpacity: 1,
-        });
-        marker.bindTooltip(esc(name), { direction: 'top', offset: [0, -6] });
-        marker.bindPopup(`
-            <div class="popup-name">${icon} ${esc(name)}</div>
-            <div class="popup-type">${t('lbl_line')} ${esc(item.ref)}</div>
-            <div class="popup-coords">${stop.lat.toFixed(5)}, ${stop.lng.toFixed(5)}</div>`);
-        // Clicking a station also sets the radius centre point (same as POI layers)
-        marker.on('click', () => {
-            setClickedPoint(L.latLng(stop.lat, stop.lng));
-            setStatus(tf('status_center', name), 'ok');
-        });
-        return marker;
-    });
+// ── What is under the pointer? ────────────────────────────────────────────────
+// pos: see mapEventPosition(); reachPx: how far off a hit still counts.
+// Stations are on top, and of several the nearest counts.
+function busRouteHitStop(pos, reachPx) {
+    if (!showRouteStops) return null;
+    const style = routeStopStyle(pos.zoom);
+    const reach = (style.radius + style.weight / 2 + reachPx) * pos.perPixel;
+    let nearest = reach * reach;
+    let hit = null;
+    const items = busRoutesDrawn();
+    for (let i = items.length - 1; i >= 0; i--) {
+        for (const stop of items[i].stops) {
+            const dx = stop.x - pos.x;
+            const dy = stop.y - pos.y;
+            const d2 = dx * dx + dy * dy;
+            // of equally near dots, the one painted last (the first found here)
+            if (d2 < nearest || (d2 === nearest && !hit)) {
+                nearest = d2;
+                hit = { item: items[i], stop };
+            }
+        }
+    }
+    return hit;
 }
+
+function busRouteHitLine(pos, reachPx) {
+    const items = busRoutesDrawn();
+    for (const [part, weight] of [
+        ['inside', ROUTE_WEIGHT],
+        ['outside', ROUTE_OUTSIDE_WEIGHT],
+    ]) {
+        const reach = (weight / 2 + reachPx) * pos.perPixel;
+        for (let i = items.length - 1; i >= 0; i--) {
+            const near = (path) => pathNear(path, pos.zoom, pos.x, pos.y, reach);
+            if (items[i].geom[part].some(near)) return { item: items[i] };
+        }
+    }
+    return null;
+}
+
+// True for events on things that lie above the stations: markers, popups,
+// tooltips and the map's controls. Those keep their own clicks.
+function routeEventAboveStations(e) {
+    return !!e.target.closest?.(
+        '.leaflet-marker-pane, .leaflet-tooltip-pane, .leaflet-popup-pane, .leaflet-control-container',
+    );
+}
+
+// A finger is less precise than a mouse pointer
+function busRouteReach(e) {
+    return e.pointerType === 'touch' || e.pointerType === 'pen' ? 10 : 4;
+}
+
+function busRouteHit(e) {
+    if (!busRoutesDrawn().length || routeEventAboveStations(e)) return null;
+    const pos = mapEventPosition(e);
+    const reach = busRouteReach(e);
+    // The lines lie below radii and other shapes of the questions; where the
+    // pointer is on one of those, that shape gets the click, not the line.
+    return (
+        busRouteHitStop(pos, reach) ??
+        (e.target.closest?.('.leaflet-interactive') ? null : busRouteHitLine(pos, reach))
+    );
+}
+
+// ── Clicks ────────────────────────────────────────────────────────────────────
+// Caught before the map and its other layers see them (capture phase): a
+// click on a station opens its popup and then counts as a map click exactly
+// at the station – so a radius, a measurement or a corner of the play area
+// snaps to it. A click on a line opens the line's popup.
+const routePopup = L.popup({ offset: [0, -2], maxWidth: 280 });
+
+map.getContainer().addEventListener(
+    'click',
+    (e) => {
+        if (map.dragging?.moved() || map.boxZoom?.moved()) return; // the end of a drag
+        const hit = busRouteHit(e);
+        if (!hit) return;
+        e.stopPropagation();
+
+        const { item, stop } = hit;
+        const latlng = stop ? L.latLng(stop.lat, stop.lng) : map.mouseEventToLatLng(e);
+        const containerPoint = map.latLngToContainerPoint(latlng);
+        const data = {
+            latlng,
+            containerPoint,
+            layerPoint: map.containerPointToLayerPoint(containerPoint),
+            originalEvent: e,
+        };
+        map.fire('preclick', data); // closes the popup that is open
+        routePopup
+            .setLatLng(latlng)
+            .setContent(stop ? busRouteStopPopup(item, stop) : busRouteLinePopup(item))
+            .openOn(map);
+        map.fire('click', data);
+        // During a game the station has now become the radius centre
+        // (measure.js) – unless a tool was waiting for a click and took it
+        if (stop && clickedPoint === latlng) {
+            setStatus(tf('status_center', stop.name || t('route_stop_unnamed')), 'ok');
+        }
+    },
+    true,
+);
+
+// The lines that stop at this station: the same spot, or the same name nearby
+function busRouteLinesAt(stop) {
+    const name = stop.name.toLowerCase();
+    return busRoutesDrawn().filter((item) =>
+        item.stops.some((other) => {
+            const d = stopDistanceM(stop, other);
+            return (
+                d <= STOP_MERGE_M ||
+                (name !== '' && d <= STOP_SAME_NAME_M && other.name.toLowerCase() === name)
+            );
+        }),
+    );
+}
+
+function busRouteStopPopup(item, stop) {
+    const lines = busRouteLinesAt(stop)
+        .map(
+            (line) =>
+                `<span class="popup-line"><i style="background:${line.color}"></i>${esc(line.ref)}</span>`,
+        )
+        .join('');
+    const zone = gameZoneActive()
+        ? `<div class="popup-zone ${stop.inside ? 'in' : 'out'}">${esc(
+              t(stop.inside ? 'popup_in_zone' : 'popup_out_zone'),
+          )}</div>`
+        : '';
+    return `
+        <div class="popup-name">${item.icon} ${esc(stop.name || t('route_stop_unnamed'))}</div>
+        <div class="popup-lines">${lines}</div>
+        ${zone}
+        ${coordsHtml(stop.lat, stop.lng)}`;
+}
+
+function busRouteLinePopup(item) {
+    const shown = item.variantNames.slice(0, 6);
+    const more = item.variantNames.length - shown.length;
+    return `
+        <div class="popup-name">${item.icon} ${t('lbl_line')} ${esc(item.ref)}</div>
+        ${shown.map((name) => `<div class="popup-type">${esc(name)}</div>`).join('')}
+        ${more > 0 ? `<div class="popup-type">+${more}</div>` : ''}`;
+}
+
+// ── Mouse pointer: a hand over lines and stations, and the station's name ─────
+const routeTooltip = L.tooltip({ direction: 'top', offset: [0, -6] });
+let _routeHoverStop = null;
+let _routeHoverEvent = null;
+let _routeHoverFrame = null;
+
+function busRouteSetHover(hit) {
+    map.getContainer().classList.toggle('hs-route-hover', !!hit);
+    const stop = hit?.stop ?? null;
+    if (stop === _routeHoverStop) return;
+    _routeHoverStop = stop;
+    if (stop) {
+        routeTooltip
+            .setLatLng([stop.lat, stop.lng])
+            .setContent(esc(stop.name || t('route_stop_unnamed')))
+            .addTo(map);
+    } else {
+        routeTooltip.remove();
+    }
+}
+
+map.getContainer().addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    _routeHoverEvent = e;
+    // at most one look per frame, however fast the mouse reports
+    _routeHoverFrame ??= requestAnimationFrame(() => {
+        _routeHoverFrame = null;
+        const event = _routeHoverEvent;
+        busRouteSetHover(event.buttons === 0 ? busRouteHit(event) : null);
+    });
+});
+map.getContainer().addEventListener('pointerleave', () => busRouteSetHover(null));
 
 // ── Sidebar list entry (created once, re-rendered on every state change) ──────
 function busRouteRenderEntry(item) {
@@ -210,8 +375,7 @@ function busRouteRenderEntry(item) {
         el.id = 'br-' + item.id;
         el.addEventListener('click', (e) => {
             if (e.target.closest('button')) return;
-            const bounds = L.featureGroup(item.layers).getBounds();
-            if (bounds.isValid()) map.fitBounds(bounds.pad(0.05));
+            if (item.bounds) map.fitBounds(L.latLngBounds(item.bounds).pad(0.05));
         });
         list.appendChild(el);
     }
@@ -279,24 +443,26 @@ async function busRouteFetchNow(item, keepFailed, quiet) {
         if (!relations.length) {
             problem = 'notfound';
         } else {
-            const drawable = busRouteRelations(data);
-            if (!drawable.length) {
+            const { chains, names } = busRouteGeometry(data);
+            if (!chains.length) {
                 problem = 'nogeom';
             } else {
-                item.relations = drawable;
-                item.stops = extractRouteStops(data);
-                item.stopLayers.forEach((l) => map.removeLayer(l));
-                item.stopLayers = renderRouteStops(
-                    item,
-                    TRANSIT_ROUTE_ICONS[relations[0].tags?.route] ?? '🚌',
-                );
+                item.chains = chains;
+                item.bounds = pathsBounds(chains);
+                item.variantNames = names;
+                item.stops = extractRouteStops(data).map((stop) => ({
+                    ...stop,
+                    x: worldX(stop.lng),
+                    y: worldY(stop.lat),
+                    inside: true,
+                }));
+                item.icon = TRANSIT_ROUTE_ICONS[relations[0].tags?.route] ?? '🚌';
                 item.name = relations[0].tags?.name ?? item.ref;
                 item.variants = relations.length;
                 item.state = 'ok';
 
-                busRouteDrawLines(item);
-                busRouteStyleStops(item);
-                if (showRouteStops) item.stopLayers.forEach((l) => l.addTo(map));
+                busRouteBuildGeom(item);
+                busRoutesRedraw();
                 busRouteRenderEntry(item);
                 return 'ok';
             }
@@ -399,12 +565,16 @@ function busRouteAdd(ref, { keepFailed = false, quiet = false } = {}) {
         id,
         ref,
         name: ref,
+        icon: '🚌',
         color: BUS_ROUTE_COLORS[(id - 1) % BUS_ROUTE_COLORS.length],
-        relations: [],
-        layers: [],
-        stopLayers: [],
+        chains: [],
+        geom: { inside: [], outside: [] },
+        bounds: null,
         stops: [],
+        stopsInside: [],
+        stopsOutside: [],
         variants: 0,
+        variantNames: [],
         state: 'loading',
         problem: null,
         error: null,
@@ -454,9 +624,8 @@ function busRouteDiscard(id) {
     if (!item) return;
     busRouteLastError = item.error;
     busRouteRefs.delete(item.ref);
-    item.layers.forEach((l) => map.removeLayer(l));
-    item.stopLayers.forEach((l) => map.removeLayer(l));
     delete busRouteItems[id];
+    busRouteGone();
     document.getElementById('br-' + id)?.remove();
     // Hand the colour back if nothing was added after this line
     if (id === busRouteCounter) busRouteCounter--;
@@ -468,12 +637,17 @@ function removeBusRoute(id) {
     if (!busRouteItems[id]) return;
     const item = busRouteItems[id];
     busRouteRefs.delete(item.ref);
-    item.layers.forEach((l) => map.removeLayer(l));
-    item.stopLayers.forEach((l) => map.removeLayer(l));
     delete busRouteItems[id];
+    busRouteGone();
     document.getElementById('br-' + id)?.remove();
     routeCatalogSync();
     updatePermalink();
+}
+
+// A line left the map: repaint, and nothing of it may stay under the pointer
+function busRouteGone() {
+    busRouteSetHover(null);
+    busRoutesRedraw();
 }
 
 // ── Remove all bus routes ─────────────────────────────────────────────────────
@@ -485,9 +659,8 @@ function clearAllBusRoutes() {
 function setRouteStopsVisible(visible) {
     showRouteStops = !!visible;
     localStorage.setItem(ROUTE_STOPS_KEY, showRouteStops ? '1' : '0');
-    Object.values(busRouteItems).forEach((item) => {
-        item.stopLayers.forEach((l) => (showRouteStops ? l.addTo(map) : map.removeLayer(l)));
-    });
+    busRouteSetHover(null);
+    topCanvas.redraw();
 }
 
 // ── Re-colour existing routes after a theme change ───────────────────────────
@@ -495,11 +668,10 @@ function recolorBusRoutes() {
     const palette = COLOR_THEMES[colorMode].busRoute;
     Object.entries(busRouteItems).forEach(([id, item]) => {
         item.color = palette[(parseInt(id) - 1) % palette.length];
-        item.layers.forEach((l) => l.hsOutside || l.setStyle({ color: item.color }));
-        busRouteStyleStops(item);
         const dot = document.querySelector('#br-' + id + ' .dot');
         if (dot) dot.style.background = item.color;
     });
+    busRoutesRedraw();
     routeCatalogSync();
 }
 

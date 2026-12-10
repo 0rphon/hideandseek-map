@@ -174,7 +174,7 @@ function renderPOIs(id, data, def) {
         const baseHtml = () => `
             <div class="popup-name">${def.icon ?? '📌'} ${esc(name)}</div>
             <div class="popup-type">${esc(type)}</div>
-            <div class="popup-coords">${lat.toFixed(5)}, ${lng.toFixed(5)}</div>`;
+            ${coordsHtml(lat, lng)}`;
 
         if (id === 'busstops' && el.id) {
             let fetched = false;
@@ -219,8 +219,10 @@ out tags;`,
             marker.bindPopup(baseHtml());
         }
 
-        // Clicking a POI also sets the radius centre point
+        // Clicking a POI also sets the radius centre point (a question tool:
+        // only while a game is being played)
         marker.on('click', () => {
+            if (!inGame()) return;
             setClickedPoint(L.latLng(lat, lng));
             setStatus(tf('status_center', name), 'ok');
         });

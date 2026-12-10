@@ -11,6 +11,8 @@ This is a **self-hosted** fork of [cniehaus/hideandseek-map](https://github.com/
 
 **▶ Play** – the server holds **one game at a time**. Start it on a saved map with a name and a password; everyone who enters the password sees the same map and the same questions, synced live between devices. During a game the question tools are available (radius, radius questions, admin division, same nearest, station name length, tentacles, nearest POIs); the map itself is not edited here – correct it in the map maker and use _Change map …_ to put the running game on the corrected map (all questions stay). Anyone can reset the game without the password by typing its name into a confirmation dialog.
 
+**Hiders need no password.** Whoever opens the page without joining sees the _map_ of the running game – city, play area, transit lines and stations, exactly as the game was started (or last put on another map) – and none of the questions asked since. A click on a station tells whether it lies **inside the play area** and shows its **exact coordinates** with a _Copy_ button. Only seekers, with the password, join the game and see and edit its current state.
+
 ---
 
 ## Features
@@ -38,7 +40,7 @@ Toggle the **Stadtgrenze / City Boundary** layer to draw the administrative outl
 
 ### Bus route lines
 
-Draw any bus (or tram) line by number directly on the map. Type a line number such as **305** in the _Bus-Linien_ section and click _Einzeichnen_ – the full route appears as a coloured line. Multiple lines can be shown at once, each with its own colour. Every station of the line is drawn as a dot (hover or tap for its name); the dots can be switched off.
+Draw any bus (or tram) line by number directly on the map. Type a line number such as **305** in the _Bus-Linien_ section and click _Einzeichnen_ – the full route appears as a coloured line. Multiple lines can be shown at once, each with its own colour. Every station of the line is drawn as a dot; the dots can be switched off. Hover over a dot for the station's name; click or tap it for all lines that stop there, whether it is inside the play area, and its coordinates (with a _Copy_ button). During a game the click also sets the radius centre exactly on the station.
 
 Once a city is chosen, the same section lists **all rail lines of that city** – subway, S-Bahn / light rail, tram, regional and long-distance trains – with a checkbox each (and an _All_ box per group). Tick a line to draw it, untick it to remove it. Buses are not listed (a city has hundreds); type their number instead.
 
@@ -104,6 +106,10 @@ The choice is persisted in `localStorage` and switching palettes instantly re-co
 
 6 map styles (OSM Standard, Positron, Dark, Voyager, Satellite, ÖPNV). Print-ready A4 PDF via the browser print dialog.
 
+### Map menu
+
+The map's own buttons – live location, layers, boundaries, map style, print – sit behind a single **⚙** button in the lower right corner, so that they do not cover the map on a phone. There are no +/- buttons: zoom with the mouse wheel, a pinch or a double click / double tap.
+
 ### Bilingual
 
 English and German, auto-detected from browser locale. Switch at any time with the DE / EN buttons.
@@ -124,6 +130,17 @@ English and German, auto-detected from browser locale. Switch at any time with t
 | Server           | Rust ([axum](https://github.com/tokio-rs/axum)), one static binary   |
 
 The front end has no build step, no bundler, no framework: HTML + CSS + vanilla JS.
+
+### Drawing a whole network
+
+A city's rail network is a lot of geometry – Berlin's 49 lines arrive as 11,666 ways with 102,379 points and 1,340 stations. Drawn as one Leaflet shape each (about 1,500 SVG elements), every zoom step made the browser re-project and re-rasterise all of it. Transit lines, station dots and the play area are therefore painted on two **canvas layers** (`js/mapcanvas.js`):
+
+- when a line arrives, its ways are de-duplicated, joined into long chains and stored as Web-Mercator coordinates; per zoom level a chain is thinned out once to what a pixel can show (`js/mapgeom.js`)
+- only what lies in and around the visible part of the map is painted, a station dot is a stamped sprite
+- while the map moves or zooms, the finished picture is only shifted and scaled; it is repainted (a few milliseconds) when the movement ends
+- a canvas takes no clicks, so `js/busroutes.js` works out itself which station or line is under the pointer – a click on a station then counts as a map click exactly at the station
+
+Measured on that Berlin map in headless Chromium with the CPU throttled 4×: about 300 ms of script per zoom step before, about 30 ms after. Layers with single markers (POIs, postal codes, radii) are still ordinary Leaflet shapes.
 
 ---
 
@@ -146,8 +163,10 @@ hideandseek-map/
     ├── renderers.js    # renderPLZ(), renderPOIs(), renderWater(), renderCityBoundary()
     ├── layers.js       # LAYER_DEFS (all POI filters) + layer management + recolorActiveLayers()
     ├── city.js         # searchCity() + km/mi unit helpers (stores OSM relation ID)
-    ├── busroutes.js    # Transit lines: drawing, stations, grey outside the play area, retries
-    ├── gamezone.js     # Play area (mask, point test)
+    ├── mapgeom.js      # Geometry prepared for fast drawing: chains, world coordinates, thinning, clipping (pure helpers)
+    ├── mapcanvas.js    # The two canvas layers lines, stations and the play area are painted on
+    ├── busroutes.js    # Transit lines: loading, painting, clicks on stations and lines, grey outside the play area, retries
+    ├── gamezone.js     # Play area (dimming and outline, point test)
     ├── zoneindex.js    # Fast point-in-play-area test + cutting lines at its border (pure helpers)
     ├── poidata.js      # POI data sets behind the "nearest" tools
     ├── radius.js       # Radius / interval circle tool (draggable)
@@ -197,9 +216,10 @@ What the server does:
 - **Cache for all OSM lookups.** Every Overpass and Nominatim request goes through the server and is stored on disk. A line or layer is fetched from the public servers once (with retries and fallback between servers) and is instant afterwards – for every device, also after a reload.
 - **Saved maps.** What the map maker stores: city, play area, transit lines, layers.
 - **One shared game**, started on a saved map, protected by a password, synced live. Edits made at the same time on two devices are merged.
+- **The game's map for hiders.** `GET /api/game/map` hands out the map the game was started on (city, play area, lines, layers) without the password. It changes only when the game is put on another map – never with a question.
 - **Reset without the password.** Anyone who can open the site can reset the running game by typing its name (like deleting a repository on GitHub). The old game is moved to `archive/`, not deleted. Saved maps are not touched.
 
-There are no user accounts. The password only protects the running game; the saved maps and the reset are open to everyone who can reach the site, so put it behind something you trust (LAN, VPN, a tunnel with access rules) if that matters.
+There are no user accounts. The password only protects the questions and answers of the running game; its map, the saved maps and the reset are open to everyone who can reach the site, so put it behind something you trust (LAN, VPN, a tunnel with access rules) if that matters.
 
 For development, run the server without Docker:
 
@@ -229,7 +249,7 @@ Not covered: the _Admin Division_ checker asks Nominatim about the two points yo
 
 ```bash
 npm install && npx playwright install chromium-headless-shell
-npm run test:unit    # state merging, station clustering, line list, play-area geometry, POI data sets (Node)
+npm run test:unit    # state merging, station clustering, line list, play-area and drawing geometry, POI data sets (Node)
 npm run test:e2e     # real server binary + headless browser, against mock OSM servers
 cd server && cargo test
 ```

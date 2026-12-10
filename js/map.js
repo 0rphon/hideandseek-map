@@ -13,11 +13,17 @@ let currentTileLayer = L.tileLayer(TILE_LAYERS.osm.url, {
     maxZoom: TILE_LAYERS.osm.maxZoom,
 }).addTo(map);
 
-// ── Pane for the station dots of transit lines ───────────────────────────────
-// Above the route lines and area polygons (overlayPane, 400), below markers
-// and popups, so stations stay visible where several lines overlap.
-map.createPane('routeStops');
-map.getPane('routeStops').style.zIndex = 450;
+// ── Panes: what is drawn above what ───────────────────────────────────────────
+// Leaflet's own: tiles (200) · overlayPane (400: radii, question shading, POI
+// areas, …) · markers (600) · popups (700). In between, one canvas each
+// (mapcanvas.js):
+//   baseCanvas  the play area (its outline, and the dimming of what is
+//               outside) and on top of it the transit lines, whose grey parts
+//               outside the play area stay readable that way – all of it
+//               below what the questions draw
+//   topCanvas   the station dots – above all areas, so stations stay visible
+map.createPane('baseCanvas').style.zIndex = 350;
+map.createPane('topCanvas').style.zIndex = 450;
 
 // ── Close a popover when clicking outside it or its trigger button ────────────
 function registerPopoverClickOutside(popId, fabId) {

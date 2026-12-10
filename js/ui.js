@@ -24,6 +24,42 @@ function esc(str) {
         .replace(/"/g, '&quot;');
 }
 
+// ── Coordinates in a popup, with a button that copies them ────────────────────
+function coordsHtml(lat, lng) {
+    const text = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    return `<div class="popup-coords">${text}
+        <button type="button" class="popup-copy" data-copy="${text}">${esc(t('popup_copy'))}</button></div>`;
+}
+
+async function copyText(text) {
+    try {
+        await navigator.clipboard.writeText(text);
+    } catch (_) {
+        // No clipboard access (plain http on the local network, old browser)
+        const field = document.createElement('textarea');
+        field.value = text;
+        field.style.cssText = 'position:fixed;opacity:0';
+        document.body.appendChild(field);
+        field.select();
+        document.execCommand('copy');
+        field.remove();
+    }
+}
+
+// Capture phase: popups keep their clicks to themselves
+document.addEventListener(
+    'click',
+    (e) => {
+        const button = e.target.closest?.('[data-copy]');
+        if (!button) return;
+        e.preventDefault();
+        copyText(button.dataset.copy).then(() =>
+            setStatus(tf('status_coords_copied', button.dataset.copy), 'ok'),
+        );
+    },
+    true,
+);
+
 // ── Print ─────────────────────────────────────────────────────────────────────
 function printMap() {
     closeSidebar();

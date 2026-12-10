@@ -11,8 +11,9 @@
 // Everything outside the union of all areas is dimmed with a mask polygon.
 // gameZoneContains() lets the checkers ignore POIs outside the zone.
 
-// id → { id, spec, feature, layers, name, fullName, kind, radiusKm, osmKey,
+// id → { id, spec, feature, shape, name, fullName, kind, radiusKm, osmKey,
 //        failed, loading }
+// shape is the feature prepared for painting (gzShape), null without one.
 // spec is the compact string the saved map state stores for the area:
 //   o:R62422                 OSM boundary (type letter + id), polygon re-fetched
 //   c:lat,lng,km,name        circle around a place without a boundary
@@ -21,7 +22,6 @@
 // it is not lost from the saved state; it can be retried with ↻.
 let gzItems = {};
 let gzCounter = 0;
-let gzMaskLayer = null;
 let gzOsmKeys = new Set();
 // Fast point test over all allowed areas (zoneindex.js), rebuilt on every change
 let gzIndex = buildZoneIndex([]);
@@ -45,56 +45,61 @@ function gameZoneContains(lat, lng) {
 function gzRedrawMask() {
     const features = gzReadyItems().map((i) => i.feature);
     gzIndex = buildZoneIndex(features);
-    gzDrawMask(features);
+    baseCanvas.redraw();
     // Transit lines are grey outside the play area (busroutes.js)
     busRoutesZoneChanged();
 }
 
-// ── Mask: one world-sized polygon with every allowed area cut out ─────────────
-function gzDrawMask(features) {
-    if (gzMaskLayer) {
-        map.removeLayer(gzMaskLayer);
-        gzMaskLayer = null;
-    }
-    if (features.length === 0) return;
+// ── Painting: dim everything outside the play area, outline every area ────────
+// On a canvas (mapcanvas.js) – a city boundary has thousands of corners.
+const GZ_OUTLINE = { color: '#3fb950', weight: 3, opacity: 0.9 };
+const GZ_DIM = 'rgba(13, 17, 23, 0.55)';
 
-    // Merge overlapping areas first: under the even-odd fill rule two
-    // overlapping holes cancel each other out and the intersection would be
-    // dimmed although it is clearly allowed. Fall back to the raw features
-    // if turf.union chokes on a degenerate geometry.
-    let merged;
-    try {
-        merged = [features.reduce((acc, f) => turf.union(acc, f))];
-    } catch (_) {
-        merged = features;
-    }
-
-    const holes = [];
-    for (const feature of merged) {
-        const geom = feature.geometry;
-        const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
-        // Outer ring only – enclaves inside an allowed area stay allowed
-        for (const rings of polys) holes.push(rings[0].map(([lng, lat]) => [lat, lng]));
-    }
-    if (holes.length === 0) return;
-
-    const world = [
-        [-89.9, -180],
-        [-89.9, 180],
-        [89.9, 180],
-        [89.9, -180],
-    ];
-    gzMaskLayer = L.polygon([world, ...holes], {
-        stroke: false,
-        fillColor: '#0d1117',
-        fillOpacity: 0.55,
-        interactive: false,
-    }).addTo(map);
+// The rings of an area's feature as world paths: { outer, all, bounds }.
+// outer: the outer ring of each polygon, all running the same way round –
+//        enclaves inside an allowed area stay allowed, and overlapping areas
+//        add up instead of cancelling each other out
+// all:   every ring, for the outline
+function gzShape(feature) {
+    const geom = feature.geometry;
+    const polygons = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
+    const toLatLng = (ring) => ring.map(([lng, lat]) => [lat, lng]);
+    const rings = polygons.flatMap((polygon) => polygon.map(toLatLng));
+    return {
+        outer: polygons.map((polygon) => worldRing(toLatLng(polygon[0]))),
+        all: rings.map(worldPath),
+        bounds: pathsBounds(rings),
+    };
 }
 
+function gzPaint(ctx, view) {
+    const items = gzReadyItems();
+    if (!items.length) return;
+
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = GZ_DIM;
+    ctx.fillRect(0, 0, view.width, view.height);
+    // … and the allowed areas wiped clear again, all in one go
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    for (const item of items) canvasTraceRings(ctx, view, item.shape.outer);
+    ctx.fill('nonzero');
+    ctx.globalCompositeOperation = 'source-over';
+
+    for (const item of items) {
+        canvasPaintPaths(ctx, view, item.shape.all, {
+            ...GZ_OUTLINE,
+            dash: item.kind === 'circle' ? [6, 5] : null,
+        });
+    }
+}
+
+baseCanvasPainters.push(gzPaint);
+
 function gzFitZone() {
-    const group = L.featureGroup(Object.values(gzItems).flatMap((i) => i.layers));
-    const bounds = group.getBounds();
+    const bounds = L.latLngBounds([]);
+    for (const item of gzReadyItems()) bounds.extend(item.shape.bounds);
     if (bounds.isValid()) map.fitBounds(bounds.pad(0.05), { animate: false });
 }
 
@@ -105,7 +110,7 @@ const GZ_OSM_LETTER = { relation: 'R', way: 'W', node: 'N' };
 // With feature = null the entry starts as a placeholder (see gzLoadBoundary).
 function gzCreateItem(def) {
     const id = ++gzCounter;
-    const item = { id, layers: [], failed: false, loading: false, ...def };
+    const item = { id, shape: null, failed: false, loading: false, ...def };
     gzItems[id] = item;
     gzOsmKeys.add(item.osmKey);
     gzDrawItem(item);
@@ -113,22 +118,7 @@ function gzCreateItem(def) {
 }
 
 function gzDrawItem(item) {
-    item.layers.forEach((l) => map.removeLayer(l));
-    item.layers = [];
-    if (item.feature) {
-        item.layers.push(
-            L.geoJSON(item.feature, {
-                style: {
-                    color: '#3fb950',
-                    weight: 3,
-                    opacity: 0.9,
-                    fillOpacity: 0,
-                    dashArray: item.kind === 'circle' ? '6 5' : null,
-                },
-                interactive: false,
-            }).addTo(map),
-        );
-    }
+    item.shape = item.feature ? gzShape(item.feature) : null;
     gzRenderEntry(item);
     gzRedrawMask();
 }
@@ -298,7 +288,6 @@ function gzRenderEntry(item) {
 // ── Remove ────────────────────────────────────────────────────────────────────
 function removeGameZoneArea(id) {
     if (!gzItems[id]) return;
-    gzItems[id].layers.forEach((l) => map.removeLayer(l));
     gzOsmKeys.delete(gzItems[id].osmKey);
     delete gzItems[id];
     document.getElementById('gz-' + id)?.remove();
