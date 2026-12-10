@@ -1,8 +1,14 @@
 node_modules/
 cache/*.json
-langs/de.js
 .smbdelete*
 js/.smbdeleteAAA0dfd4.4
 langs/.smbdeleteAAA0dfd4.4
 langs/.smbdeleteBAA0dfd4.4
 .DS_Store
+
+# self-hosted server + tests
+server/target/
+server/data/
+data/
+tests/.tmp/
+.env

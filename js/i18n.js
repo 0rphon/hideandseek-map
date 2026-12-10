@@ -12,11 +12,10 @@ const tf = (key, ...args) => {
     return s;
 };
 
-// ── Language switch (reload page with ?lang=de|en) ────────────────────────────
+// ── Language switch (remember the choice on this device, then reload) ────────
 function switchLang(lang) {
-    const url = new URL(window.location.href);
-    url.searchParams.set('lang', lang);
-    window.location.href = url.toString();
+    localStorage.setItem('hs.lang', lang);
+    window.location.reload();
 }
 
 // ── Translate all data-i18n elements in the DOM ───────────────────────────────

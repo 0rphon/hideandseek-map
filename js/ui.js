@@ -91,7 +91,7 @@ function selectStyle(btn, key) {
     document.querySelectorAll('.style-opt').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     document.getElementById('stylePopover').classList.remove('open');
-    updatePermalink();
+    localStorage.setItem('hs.style', key);
 }
 
 registerPopoverClickOutside('stylePopover', 'styleFab');
@@ -134,6 +134,13 @@ function closeSidebar() {
 // No-op on desktop, where the sidebar and map are visible side by side.
 function closeSidebarForPick() {
     if (window.matchMedia('(max-width: 700px)').matches) closeSidebar();
+}
+
+// Open the collapsible sidebar section an element lives in – used when
+// something in it needs attention (e.g. a line that could not be loaded).
+function revealSection(el) {
+    const details = el?.closest('details');
+    if (details) details.open = true;
 }
 
 // ── Error popup ───────────────────────────────────────────────────────────────

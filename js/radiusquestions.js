@@ -258,6 +258,17 @@ function rqRestoreFromPermalink(params) {
     _rqUpdateOverlay();
 }
 
+// Replace all placed questions with the given saved ones (a newer state from
+// the server). Cards the player has not placed on the map yet are kept.
+function rqApplySpecs(specs) {
+    const unplaced = _rqQuestions.filter((q) => q.lat === null);
+    _rqQuestions.forEach(_rqClearLayers);
+    _rqQuestions = [];
+    rqRestoreFromPermalink(specs);
+    _rqQuestions.push(...unplaced);
+    _rqRenderCards();
+}
+
 // ── Render question cards ─────────────────────────────────────────────────────
 function _rqRenderCards() {
     const el = document.getElementById('rqCards');

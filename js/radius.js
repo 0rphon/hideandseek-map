@@ -114,15 +114,13 @@ function addRadiusListEntry(id, desc, center, dotColor, outerCircle) {
     list.appendChild(item);
 }
 
-// ── Draw radius ───────────────────────────────────────────────────────────────
+// ── Draw radius (button in the sidebar) ───────────────────────────────────────
 function drawRadius() {
     if (!clickedPoint) {
         setStatus(t('status_no_point'), 'error');
         return;
     }
-
-    const id = ++radiusCounter;
-    const hue = (id * 67) % 360;
+    const center = L.latLng(clickedPoint.lat, clickedPoint.lng);
 
     if (radiusMode === 'single') {
         const inputVal = parseFloat(document.getElementById('radiusKm').value);
@@ -131,9 +129,36 @@ function drawRadius() {
             return;
         }
         const km = toKm(inputVal);
+        radiusCreate({ type: 'single', center, km });
+        setStatus(tf('status_radius_drawn', fmtDistShort(km)), 'ok');
+    } else {
+        const inputStep = parseFloat(document.getElementById('intervalStep').value);
+        const count = parseInt(document.getElementById('intervalCount').value);
+        if (isNaN(inputStep) || inputStep <= 0 || isNaN(count) || count < 1) {
+            setStatus(t('status_bad_interval'), 'error');
+            return;
+        }
+        const step = toKm(inputStep);
+        radiusCreate({ type: 'interval', center, step, count });
+        setStatus(tf('status_interval_drawn', count, fmtDistShort(step)), 'ok');
+    }
+    updatePermalink();
+}
+
+// ── Create a radius / interval set from its definition ────────────────────────
+// def: { type: 'single', center, km } | { type: 'interval', center, step, count }
+// All distances are kilometres. Used by the sidebar button and when restoring
+// a saved map state.
+function radiusCreate(def) {
+    const id = ++radiusCounter;
+    const hue = (id * 67) % 360;
+    const center = def.center;
+
+    if (def.type === 'single') {
+        const km = def.km;
         const color = `hsl(${hue},80%,55%)`;
 
-        const circle = L.circle(clickedPoint, {
+        const circle = L.circle(center, {
             radius: km * 1000,
             color: '#000',
             fillColor: color,
@@ -141,8 +166,8 @@ function drawRadius() {
             weight: 3,
             dashArray: '8 5',
         }).addTo(map);
-        const label = makeKmLabel(clickedPoint, km, color).addTo(map);
-        const handle = makeDragHandle(clickedPoint, color);
+        const label = makeKmLabel(center, km, color).addTo(map);
+        const handle = makeDragHandle(center, color);
         handle.on('drag', (e) => {
             const c = e.target.getLatLng();
             circle.setLatLng(c);
@@ -156,20 +181,12 @@ function drawRadius() {
             layers: [circle, label, handle],
             outerCircle: circle,
             type: 'single',
-            center: L.latLng(clickedPoint.lat, clickedPoint.lng),
+            center: L.latLng(center.lat, center.lng),
             km,
         };
-        addRadiusListEntry(id, tf('ri_radius', fmtDistShort(km)), clickedPoint, color, circle);
-        setStatus(tf('status_radius_drawn', fmtDistShort(km)), 'ok');
-        updatePermalink();
+        addRadiusListEntry(id, tf('ri_radius', fmtDistShort(km)), center, color, circle);
     } else {
-        const inputStep = parseFloat(document.getElementById('intervalStep').value);
-        const count = parseInt(document.getElementById('intervalCount').value);
-        if (isNaN(inputStep) || inputStep <= 0 || isNaN(count) || count < 1) {
-            setStatus(t('status_bad_interval'), 'error');
-            return;
-        }
-        const step = toKm(inputStep);
+        const { step, count } = def;
         const layers = [];
         let outerCircle;
         const circlesAndLabels = [];
@@ -177,7 +194,7 @@ function drawRadius() {
         for (let i = 1; i <= count; i++) {
             const km = step * i;
             const color = INTERVAL_COLORS[(i - 1) % INTERVAL_COLORS.length];
-            const circle = L.circle(clickedPoint, {
+            const circle = L.circle(center, {
                 radius: km * 1000,
                 color: '#000',
                 fillColor: color,
@@ -185,13 +202,13 @@ function drawRadius() {
                 weight: 2,
                 dashArray: '6 4',
             }).addTo(map);
-            const label = makeKmLabel(clickedPoint, km, color).addTo(map);
+            const label = makeKmLabel(center, km, color).addTo(map);
             layers.push(circle, label);
             circlesAndLabels.push({ circle, label, km });
             outerCircle = circle;
         }
 
-        const handle = makeDragHandle(clickedPoint, '#fff');
+        const handle = makeDragHandle(center, '#fff');
         handle.on('drag', (e) => {
             const c = e.target.getLatLng();
             circlesAndLabels.forEach(({ circle, label, km }) => {
@@ -208,20 +225,19 @@ function drawRadius() {
             layers,
             outerCircle,
             type: 'interval',
-            center: L.latLng(clickedPoint.lat, clickedPoint.lng),
+            center: L.latLng(center.lat, center.lng),
             step,
             count,
         };
         addRadiusListEntry(
             id,
             tf('ri_interval', count, fmtDistShort(step)),
-            clickedPoint,
+            center,
             INTERVAL_COLORS[0],
             outerCircle,
         );
-        setStatus(tf('status_interval_drawn', count, fmtDistShort(step)), 'ok');
-        updatePermalink();
     }
+    return id;
 }
 
 // ── Remove a radius ───────────────────────────────────────────────────────────
@@ -236,4 +252,44 @@ function removeRadius(id) {
 // ── Remove all radii ──────────────────────────────────────────────────────────
 function clearAllRadii() {
     Object.keys(radiusItems).forEach((id) => removeRadius(Number(id)));
+}
+
+// ── Saved-state interface (see state.js) ──────────────────────────────────────
+// Single:   lat,lng,km
+// Interval: lat,lng,step,count,i
+function radiusSpec(item) {
+    const lat = item.center.lat.toFixed(5);
+    const lng = item.center.lng.toFixed(5);
+    return item.type === 'single'
+        ? `${lat},${lng},${item.km}`
+        : `${lat},${lng},${item.step},${item.count},i`;
+}
+
+function radiusSerialise() {
+    return Object.values(radiusItems).map(radiusSpec);
+}
+
+function radiusAddFromSpec(spec) {
+    const parts = spec.split(',');
+    if (parts.length < 3) return;
+    const lat = parseFloat(parts[0]);
+    const lng = parseFloat(parts[1]);
+    if (isNaN(lat) || isNaN(lng)) return;
+    const center = L.latLng(lat, lng);
+
+    if (parts[4] === 'i') {
+        const step = parseFloat(parts[2]);
+        const count = parseInt(parts[3]);
+        if (!(step > 0) || !(count >= 1) || count > 50) return;
+        radiusCreate({ type: 'interval', center, step, count });
+    } else {
+        const km = parseFloat(parts[2]);
+        if (!(km > 0)) return;
+        radiusCreate({ type: 'single', center, km });
+    }
+}
+
+function radiusRemoveBySpec(spec) {
+    const id = Object.keys(radiusItems).find((k) => radiusSpec(radiusItems[k]) === spec);
+    if (id !== undefined) removeRadius(Number(id));
 }

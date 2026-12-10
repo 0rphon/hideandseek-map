@@ -11,6 +11,12 @@ let currentTileLayer = L.tileLayer(TILE_LAYERS.osm.url, {
     maxZoom: TILE_LAYERS.osm.maxZoom,
 }).addTo(map);
 
+// ── Pane for the station dots of transit lines ───────────────────────────────
+// Above the route lines and area polygons (overlayPane, 400), below markers
+// and popups, so stations stay visible where several lines overlap.
+map.createPane('routeStops');
+map.getPane('routeStops').style.zIndex = 450;
+
 // ── Close a popover when clicking outside it or its trigger button ────────────
 function registerPopoverClickOutside(popId, fabId) {
     document.addEventListener('click', (e) => {

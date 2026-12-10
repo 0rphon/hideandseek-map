@@ -11,13 +11,25 @@
 // Everything outside the union of all areas is dimmed with a mask polygon.
 // gameZoneContains() lets the checkers ignore POIs outside the zone.
 
-let gzItems = {}; // id → { feature, layers, name, kind, osmKey }
+// id → { id, spec, feature, layers, name, fullName, kind, radiusKm, osmKey,
+//        failed, loading }
+// spec is the compact string the saved map state stores for the area:
+//   o:R62422                 OSM boundary (type letter + id), polygon re-fetched
+//   c:lat,lng,km,name        circle around a place without a boundary
+//   d:lat,lng;lat,lng;…      hand-drawn polygon
+// A boundary whose lookup failed stays in the list as `failed` (no feature) so
+// it is not lost from the saved state; it can be retried with ↻.
+let gzItems = {};
 let gzCounter = 0;
 let gzMaskLayer = null;
 let gzOsmKeys = new Set();
 
+function gzReadyItems() {
+    return Object.values(gzItems).filter((i) => i.feature);
+}
+
 function gameZoneActive() {
-    return Object.keys(gzItems).length > 0;
+    return gzReadyItems().length > 0;
 }
 
 // True when the point is inside any allowed area – or when no zone is set,
@@ -25,7 +37,7 @@ function gameZoneActive() {
 function gameZoneContains(lat, lng) {
     if (!gameZoneActive()) return true;
     const pt = turf.point([lng, lat]);
-    return Object.values(gzItems).some((item) => turf.booleanPointInPolygon(pt, item.feature));
+    return gzReadyItems().some((item) => turf.booleanPointInPolygon(pt, item.feature));
 }
 
 // ── Mask: one world-sized polygon with every allowed area cut out ─────────────
@@ -34,7 +46,7 @@ function gzRedrawMask() {
         map.removeLayer(gzMaskLayer);
         gzMaskLayer = null;
     }
-    const features = Object.values(gzItems).map((i) => i.feature);
+    const features = gzReadyItems().map((i) => i.feature);
     if (features.length === 0) return;
 
     // Merge overlapping areas first: under the even-odd fill rule two
@@ -74,7 +86,42 @@ function gzRedrawMask() {
 function gzFitZone() {
     const group = L.featureGroup(Object.values(gzItems).flatMap((i) => i.layers));
     const bounds = group.getBounds();
-    if (bounds.isValid()) map.fitBounds(bounds.pad(0.05));
+    if (bounds.isValid()) map.fitBounds(bounds.pad(0.05), { animate: false });
+}
+
+const GZ_OSM_LETTER = { relation: 'R', way: 'W', node: 'N' };
+
+// ── Create an area entry + its outline on the map ─────────────────────────────
+// def: { spec, name, fullName, kind, radiusKm?, osmKey, feature }
+// With feature = null the entry starts as a placeholder (see gzLoadBoundary).
+function gzCreateItem(def) {
+    const id = ++gzCounter;
+    const item = { id, layers: [], failed: false, loading: false, ...def };
+    gzItems[id] = item;
+    gzOsmKeys.add(item.osmKey);
+    gzDrawItem(item);
+    return item;
+}
+
+function gzDrawItem(item) {
+    item.layers.forEach((l) => map.removeLayer(l));
+    item.layers = [];
+    if (item.feature) {
+        item.layers.push(
+            L.geoJSON(item.feature, {
+                style: {
+                    color: '#3fb950',
+                    weight: 3,
+                    opacity: 0.9,
+                    fillOpacity: 0,
+                    dashArray: item.kind === 'circle' ? '6 5' : null,
+                },
+                interactive: false,
+            }).addTo(map),
+        );
+    }
+    gzRenderEntry(item);
+    gzRedrawMask();
 }
 
 // ── Add an allowed area ───────────────────────────────────────────────────────
@@ -98,10 +145,7 @@ async function addGameZoneArea() {
             const bb = currentCity.bbox;
             params.viewbox = `${bb[2]},${bb[1]},${bb[3]},${bb[0]}`;
         }
-        const res = await fetch(
-            'https://nominatim.openstreetmap.org/search?' + new URLSearchParams(params),
-        );
-        const data = await res.json();
+        const data = await nominatimFetch('search', params);
 
         if (!Array.isArray(data) || data.length === 0) {
             setStatus(t('gz_not_found'), 'error');
@@ -117,67 +161,128 @@ async function addGameZoneArea() {
             return;
         }
 
-        let feature, kind, radiusKm;
-        if (isPoly(best)) {
-            feature = turf.feature(best.geojson);
-            kind = 'boundary';
-        } else {
-            radiusKm = parseFloat(document.getElementById('gzRadius').value);
-            if (!(radiusKm > 0)) radiusKm = 2;
-            feature = turf.circle([parseFloat(best.lon), parseFloat(best.lat)], radiusKm, {
-                steps: 64,
-                units: 'kilometers',
+        const name = best.display_name.split(',')[0].trim();
+        let item;
+        if (isPoly(best) && GZ_OSM_LETTER[best.osm_type]) {
+            item = gzCreateItem({
+                spec: `o:${GZ_OSM_LETTER[best.osm_type]}${best.osm_id}`,
+                name,
+                fullName: best.display_name,
+                kind: 'boundary',
+                osmKey,
+                feature: turf.feature(best.geojson),
             });
-            kind = 'circle';
+        } else {
+            let radiusKm = parseFloat(document.getElementById('gzRadius').value);
+            if (!(radiusKm > 0)) radiusKm = 2;
+            item = gzAddCircle(parseFloat(best.lat), parseFloat(best.lon), radiusKm, name, osmKey);
         }
 
-        const name = best.display_name.split(',')[0].trim();
-        const outline = L.geoJSON(feature, {
-            style: {
-                color: '#3fb950',
-                weight: 3,
-                opacity: 0.9,
-                fillOpacity: 0,
-                dashArray: kind === 'circle' ? '6 5' : null,
-            },
-            interactive: false,
-        }).addTo(map);
-
-        const id = ++gzCounter;
-        gzItems[id] = { feature, layers: [outline], name, kind, osmKey };
-        gzOsmKeys.add(osmKey);
-
-        gzAddListEntry(id, name, best.display_name, kind, radiusKm);
-        gzRedrawMask();
         gzFitZone();
         input.value = '';
-        setStatus(tf('status_gz_added', name), 'ok');
+        setStatus(tf('status_gz_added', item.name), 'ok');
+        updatePermalink();
     } catch (e) {
         setStatus(tf('status_err', e.message), 'error');
     }
 }
 
-function gzAddListEntry(id, name, fullName, kind, radiusKm) {
+function gzAddCircle(lat, lng, radiusKm, name, osmKey) {
+    const spec = `c:${lat.toFixed(5)},${lng.toFixed(5)},${radiusKm},${name}`;
+    return gzCreateItem({
+        spec,
+        name,
+        fullName: name,
+        kind: 'circle',
+        radiusKm,
+        osmKey: osmKey ?? spec,
+        feature: turf.circle([lng, lat], radiusKm, { steps: 64, units: 'kilometers' }),
+    });
+}
+
+function gzAddDrawn(points) {
+    const ring = points.map((p) => [p.lng, p.lat]);
+    ring.push(ring[0]);
+    const spec = 'd:' + points.map((p) => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`).join(';');
+    const name = tf('gz_drawn_name', ++gzDrawCounter);
+    return gzCreateItem({
+        spec,
+        name,
+        fullName: name,
+        kind: 'drawn',
+        osmKey: spec,
+        feature: turf.polygon([ring]),
+    });
+}
+
+// ── OSM boundary by id (restoring a saved map) ────────────────────────────────
+// The entry already exists as a placeholder and is filled in when Nominatim
+// answers, so the saved state is complete even while (or if) the lookup fails.
+async function gzLoadBoundary(item) {
+    item.failed = false;
+    item.loading = true;
+    gzRenderEntry(item);
+    try {
+        const data = await nominatimFetch('lookup', {
+            osm_ids: item.spec.slice(2),
+            format: 'json',
+            polygon_geojson: 1,
+        });
+        if (gzItems[item.id] !== item) return; // removed while loading
+        const hit = Array.isArray(data) ? data[0] : null;
+        if (!hit || !['Polygon', 'MultiPolygon'].includes(hit.geojson?.type)) {
+            throw new Error(t('err_no_geojson'));
+        }
+        item.feature = turf.feature(hit.geojson);
+        item.name = hit.display_name.split(',')[0].trim();
+        item.fullName = hit.display_name;
+    } catch (e) {
+        if (gzItems[item.id] !== item) return;
+        item.failed = true;
+        item.fullName = e.message;
+        revealSection(document.getElementById('gz-' + item.id));
+        setStatus(t('status_gz_failed'), 'error');
+    }
+    item.loading = false;
+    gzDrawItem(item);
+}
+
+// ── Sidebar list entry (created once, re-rendered when the item changes) ──────
+function gzRenderEntry(item) {
     const list = document.getElementById('gzList');
-    const item = document.createElement('div');
-    item.className = 'radius-item';
-    item.id = 'gz-' + id;
-    const kindLabel =
-        kind === 'boundary'
-            ? t('gz_boundary')
-            : kind === 'drawn'
-              ? t('gz_drawn')
-              : tf('gz_circle', radiusKm);
-    item.innerHTML = `
+    let el = document.getElementById('gz-' + item.id);
+    if (!el) {
+        el = document.createElement('div');
+        el.className = 'radius-item';
+        el.id = 'gz-' + item.id;
+        list.appendChild(el);
+    }
+
+    let kindLabel;
+    if (item.loading) kindLabel = t('route_loading');
+    else if (item.failed) kindLabel = t('route_failed');
+    else if (item.kind === 'boundary') kindLabel = t('gz_boundary');
+    else if (item.kind === 'drawn') kindLabel = t('gz_drawn');
+    else kindLabel = tf('gz_circle', item.radiusKm);
+
+    el.classList.toggle('route-failed', item.failed);
+    el.innerHTML = `
         <div class="dot" style="background:#3fb950;flex-shrink:0"></div>
         <div class="ri-info">
-            <div>${esc(name)}</div>
-            <div class="ri-lat" title="${esc(fullName)}">${kindLabel}</div>
+            <div>${esc(item.name)}</div>
+            <div class="ri-lat" title="${esc(item.fullName)}">${kindLabel}</div>
         </div>
-        <button class="danger" title="✕">✕</button>
+        ${
+            item.failed
+                ? `<button class="ghost" data-act="retry" title="${esc(t('route_retry'))}">↻</button>`
+                : ''
+        }
+        <button class="danger" data-act="remove" title="✕">✕</button>
     `;
-    item.querySelector('button').addEventListener('click', () => removeGameZoneArea(id));
-    list.appendChild(item);
+    el.querySelector('[data-act="remove"]').addEventListener('click', () =>
+        removeGameZoneArea(item.id),
+    );
+    el.querySelector('[data-act="retry"]')?.addEventListener('click', () => gzLoadBoundary(item));
 }
 
 // ── Remove ────────────────────────────────────────────────────────────────────
@@ -188,6 +293,7 @@ function removeGameZoneArea(id) {
     delete gzItems[id];
     document.getElementById('gz-' + id)?.remove();
     gzRedrawMask();
+    updatePermalink();
 }
 
 function clearGameZone() {
@@ -198,6 +304,50 @@ function clearGameZone() {
         gzUpdateDrawButton();
     }
     Object.keys(gzItems).forEach((id) => removeGameZoneArea(Number(id)));
+}
+
+// ── Saved-state interface (see state.js) ──────────────────────────────────────
+function gzSerialise() {
+    return Object.values(gzItems)
+        .sort((a, b) => a.id - b.id)
+        .map((item) => item.spec);
+}
+
+function gzRemoveBySpec(spec) {
+    const item = Object.values(gzItems).find((i) => i.spec === spec);
+    if (item) removeGameZoneArea(item.id);
+}
+
+async function gzAddFromSpec(spec) {
+    if (Object.values(gzItems).some((i) => i.spec === spec)) return;
+    const body = spec.slice(2);
+
+    if (spec.startsWith('o:') && /^[RWN]\d+$/.test(body)) {
+        const type = Object.keys(GZ_OSM_LETTER).find((k) => GZ_OSM_LETTER[k] === body[0]);
+        const item = gzCreateItem({
+            spec,
+            name: body,
+            fullName: body,
+            kind: 'boundary',
+            osmKey: `${type}/${body.slice(1)}`,
+            feature: null,
+        });
+        await gzLoadBoundary(item);
+    } else if (spec.startsWith('c:')) {
+        const [latStr, lngStr, kmStr, ...nameParts] = body.split(',');
+        const lat = parseFloat(latStr);
+        const lng = parseFloat(lngStr);
+        const km = parseFloat(kmStr);
+        if (isNaN(lat) || isNaN(lng) || !(km > 0)) return;
+        gzAddCircle(lat, lng, km, nameParts.join(','));
+    } else if (spec.startsWith('d:')) {
+        const points = body
+            .split(';')
+            .map((pair) => pair.split(',').map(parseFloat))
+            .filter(([lat, lng]) => !isNaN(lat) && !isNaN(lng))
+            .map(([lat, lng]) => ({ lat, lng }));
+        if (points.length >= 3) gzAddDrawn(points);
+    }
 }
 
 // ── Draw a custom area ────────────────────────────────────────────────────────
@@ -246,22 +396,9 @@ function toggleGzDraw() {
         return;
     }
 
-    const ring = points.map((p) => [p.lng, p.lat]);
-    ring.push(ring[0]);
-    const feature = turf.polygon([ring]);
-    const name = tf('gz_drawn_name', ++gzDrawCounter);
-
-    const outline = L.geoJSON(feature, {
-        style: { color: '#3fb950', weight: 3, opacity: 0.9, fillOpacity: 0 },
-        interactive: false,
-    }).addTo(map);
-
-    const id = ++gzCounter;
-    gzItems[id] = { feature, layers: [outline], name, kind: 'drawn', osmKey: 'drawn/' + id };
-
-    gzAddListEntry(id, name, name, 'drawn');
-    gzRedrawMask();
-    setStatus(tf('status_gz_added', name), 'ok');
+    const item = gzAddDrawn(points);
+    setStatus(tf('status_gz_added', item.name), 'ok');
+    updatePermalink();
 }
 
 function gzHandleClick(e) {

@@ -34,7 +34,9 @@ Toggle the **Stadtgrenze / City Boundary** layer to draw the administrative outl
 
 ### Bus route lines
 
-Draw any bus (or tram) line by number directly on the map. Type a line number such as **305** in the _Bus-Linien_ section and click _Einzeichnen_ – the full route appears as a coloured line. Multiple lines can be shown at once, each with its own colour.
+Draw any bus (or tram) line by number directly on the map. Type a line number such as **305** in the _Bus-Linien_ section and click _Einzeichnen_ – the full route appears as a coloured line. Multiple lines can be shown at once, each with its own colour. Every station of the line is drawn as a dot (hover or tap for its name); the dots can be switched off.
+
+Once a city is chosen, the same section lists **all rail lines of that city** – subway, S-Bahn / light rail, tram, regional and long-distance trains – with a checkbox each (and an _All_ box per group). Tick a line to draw it, untick it to remove it. Buses are not listed (a city has hundreds); type their number instead.
 
 ### Radius & interval tool
 
@@ -141,7 +143,14 @@ hideandseek-map/
     ├── boundarylayers.js # nominatimBoundaryLayer() – fetch + draw OSM boundary polygons
     ├── admin.js        # Administrative division checker (reverse-geocode + level comparison)
     ├── tentacles.js    # Tentacle / Voronoi question tool
-    ├── permalink.js    # Shareable URL state
+    ├── api.js          # Self-hosted server: apiFetch(), cached Nominatim
+    ├── routestops.js   # Stations along a transit line (pure helpers)
+    ├── routecatalog.js # All rail lines of a city: query + grouping (pure helpers)
+    ├── routepicker.js  # Pick list of the city's rail lines (checkboxes)
+    ├── dialogs.js      # Modal dialogs
+    ├── statemerge.js   # Map state shape, comparison, 3-way merge (pure helpers)
+    ├── state.js        # Save / restore the map state, share link
+    ├── game.js         # Shared game, presets, start-up
     └── ui.js           # Sidebar, print, error popup, style FAB, setColorMode()
 ```
 
@@ -175,6 +184,52 @@ python3 runserver.py
 ```bash
 python3 -m http.server 8080   # → open http://localhost:8080
 npx serve .                   # Node.js
+```
+
+---
+
+## Self-hosting (shared games, presets, cached map data)
+
+The app also runs behind a small server (`server/`, Rust) that adds what a static page cannot do:
+
+- **Cache for all OSM lookups.** Every Overpass and Nominatim request goes through the server and is stored on disk. A line or layer is fetched from the public servers once (with retries and endpoint fallback) and is instant afterwards – for every device, also after a reload.
+- **One shared game.** Whoever starts the game picks a name and a password. Everyone who enters the password works on the same map; it is stored on the server and synced live between devices. Edits made at the same time are merged.
+- **Reset without the password.** Anyone who can open the site can reset the running game by typing its name into a confirmation dialog (like deleting a repository on GitHub). The old game is moved to `archive/` in the data directory, not deleted.
+- **Preset maps.** Save the current map (city, game area, transit lines, layers, radii, questions) under a name and load it later or on another device.
+
+Without a game the map is _local_: saved in the browser's `localStorage` only.
+
+```bash
+docker compose up -d --build     # → http://<host>:3133
+```
+
+The data directory (`/mnt/user/hideandseek` by default, override with `HS_DATA_DIR`) must exist and be writable by uid 99 / gid 100. It holds `game.json`, `presets/`, `archive/` and `cache/`.
+
+| Variable (`.env`)    | Default                               | Meaning                                                                                                                     |
+| -------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `HS_HOST_PORT`       | `3133`                                | Host port                                                                                                                   |
+| `HS_DATA_DIR`        | `/mnt/user/hideandseek`               | Host directory for game, presets and cache                                                                                  |
+| `CACHE_TTL_DAYS`     | `30`                                  | Age after which cached OSM data is renewed (0 = never). Expired data is still served at once and renewed in the background. |
+| `OVERPASS_ENDPOINTS` | overpass-api.de + two mirrors         | Comma-separated Overpass endpoints, tried in order                                                                          |
+| `NOMINATIM_URL`      | `https://nominatim.openstreetmap.org` | Geocoder                                                                                                                    |
+
+There are no user accounts. The password only protects the map of the running game; presets and the reset are open to everyone who can reach the site, so put it behind something you trust (LAN, VPN, a tunnel with access rules) if that matters.
+
+Run it without Docker for development:
+
+```bash
+npm run serve    # = cd server && STATIC_DIR=.. DATA_DIR=$HOME/.local/share/hideandseek cargo run → http://localhost:8080
+```
+
+The server refuses to start when `DATA_DIR` lies inside `STATIC_DIR`, because everything below `STATIC_DIR` is served to everyone.
+
+### Tests
+
+```bash
+npm install && npx playwright install chromium-headless-shell
+npm run test:unit    # state merging + station clustering (Node)
+npm run test:e2e     # real server binary + headless browser, against mock OSM servers
+cd server && cargo test
 ```
 
 ---

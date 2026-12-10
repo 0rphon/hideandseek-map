@@ -111,7 +111,8 @@ addMapClickHook((e) => {
 });
 
 // ── Fetch POIs from Overpass ──────────────────────────────────────────────────
-async function _tentFetchPOIs(id) {
+// quiet: restoring a saved map – report failures in the card only, no popup
+async function _tentFetchPOIs(id, { quiet = false } = {}) {
     const q = _tentQuestions.find((x) => x.id === id);
     if (!q || q.centerLat === null) return;
 
@@ -146,6 +147,17 @@ async function _tentFetchPOIs(id) {
             })
             .sort((a, b) => a.name.localeCompare(b.name));
 
+        // Re-resolve the selection against the fresh POI list: the previous
+        // one, or the one a saved map state asked for (wantPoiId). Redraw with
+        // the new radius if still present, otherwise drop the stale polygon.
+        const wantId = q.selectedPOI?.id ?? q.wantPoiId;
+        q.wantPoiId = null;
+        if (wantId != null) {
+            q.selectedPOI = q.fetchedPOIs.find((p) => String(p.id) === String(wantId)) ?? null;
+            if (q.selectedPOI) _tentDraw(id);
+            else _tentClearLayers(q);
+        }
+
         if (sel) {
             sel.innerHTML =
                 `<option value="">${t('tent_select_poi')}</option>` +
@@ -156,13 +168,6 @@ async function _tentFetchPOIs(id) {
                     )
                     .join('');
             sel.disabled = false;
-        }
-        // Re-resolve the previous selection against the fresh POI list: redraw
-        // with the new radius if still present, otherwise drop the stale polygon.
-        if (q.selectedPOI) {
-            q.selectedPOI = q.fetchedPOIs.find((p) => p.id === q.selectedPOI.id) ?? null;
-            if (q.selectedPOI) _tentDraw(id);
-            else _tentClearLayers(q);
         }
 
         setStatus(
@@ -175,8 +180,10 @@ async function _tentFetchPOIs(id) {
             sel.innerHTML = `<option value="">${t('tent_error')}</option>`;
             sel.disabled = false;
         }
-        showErrorPopup(err.message);
+        if (!quiet) showErrorPopup(err.message);
         setStatus('Error loading POIs', 'error');
+        // The centre is part of the saved state even if the POIs are not there yet
+        updatePermalink();
     }
 }
 
@@ -319,6 +326,7 @@ function addTentacleQuestion() {
         centerLat: null,
         centerLng: null,
         selectedPOI: null,
+        wantPoiId: null,
         fetchedPOIs: [],
         layers: [],
     });
@@ -360,6 +368,7 @@ function tentSetType(id, type) {
     if (!q) return;
     q.poiType = type;
     q.selectedPOI = null;
+    q.wantPoiId = null;
     q.fetchedPOIs = [];
     _tentClearLayers(q);
     const sel = document.getElementById(`tent-poi-select-${id}`);
@@ -378,56 +387,66 @@ function tentSelectPOI(id, val) {
     const q = _tentQuestions.find((x) => x.id === id);
     if (!q) return;
     q.selectedPOI = q.fetchedPOIs.find((p) => String(p.id) === String(val)) ?? null;
+    q.wantPoiId = null;
     if (q.selectedPOI) _tentDraw(id);
     else _tentClearLayers(q);
     updatePermalink();
 }
 
-// ── Permalink serialisation / restore ────────────────────────────────────────
-function tentSerialise() {
-    return _tentQuestions
-        .filter((q) => q.centerLat !== null)
-        .map((q) =>
-            [
-                q.poiType,
-                q.radius,
-                q.unit,
-                q.centerLat.toFixed(5),
-                q.centerLng.toFixed(5),
-                q.selectedPOI?.id ?? 0,
-            ].join(','),
-        );
+// ── Saved-state interface (see state.js) ──────────────────────────────────────
+// Format: poiType,radius,unit,lat,lng,selectedPoiId (0 = none)
+function _tentSpec(q) {
+    return [
+        q.poiType,
+        q.radius,
+        q.unit,
+        q.centerLat.toFixed(5),
+        q.centerLng.toFixed(5),
+        // wantPoiId: selection of a saved state whose POIs are still loading
+        // or failed to load – it must survive a re-save
+        q.selectedPOI?.id ?? q.wantPoiId ?? 0,
+    ].join(',');
 }
 
-async function tentRestoreFromPermalink(params) {
-    for (const s of params) {
-        const parts = s.split(',');
-        if (parts.length < 6) continue;
-        const [poiType, radiusStr, unit, latStr, lngStr, poiIdStr] = parts;
-        if (!TENT_TYPES[poiType]) continue;
-        const lat = parseFloat(latStr);
-        const lng = parseFloat(lngStr);
-        const radius = parseFloat(radiusStr);
-        if (isNaN(lat) || isNaN(lng) || isNaN(radius)) continue;
+// One entry per question that has a centre set
+function tentSerialise() {
+    return _tentQuestions.filter((q) => q.centerLat !== null).map(_tentSpec);
+}
 
-        const id = _tentNextId++;
-        _tentQuestions.push({
-            id,
-            radius,
-            unit: unit === 'mi' ? 'mi' : 'km',
-            poiType,
-            centerLat: lat,
-            centerLng: lng,
-            selectedPOI: null,
-            fetchedPOIs: [],
-            layers: [],
-        });
-        _tentRenderCards();
-        await _tentFetchPOIs(id);
+async function tentAddFromSpec(spec) {
+    const parts = spec.split(',');
+    if (parts.length < 6) return;
+    const [poiType, radiusStr, unit, latStr, lngStr, poiIdStr] = parts;
+    if (!Object.hasOwn(TENT_TYPES, poiType)) return;
+    const lat = parseFloat(latStr);
+    const lng = parseFloat(lngStr);
+    const radius = parseFloat(radiusStr);
+    if (isNaN(lat) || isNaN(lng) || isNaN(radius)) return;
 
-        const poiId = poiIdStr && poiIdStr !== '0' ? poiIdStr : null;
-        if (poiId) tentSelectPOI(id, poiId);
-    }
+    const id = _tentNextId++;
+    _tentQuestions.push({
+        id,
+        radius,
+        unit: unit === 'mi' ? 'mi' : 'km',
+        poiType,
+        centerLat: lat,
+        centerLng: lng,
+        selectedPOI: null,
+        wantPoiId: poiIdStr && poiIdStr !== '0' ? poiIdStr : null,
+        fetchedPOIs: [],
+        layers: [],
+    });
+    _tentRenderCards();
+    // Resolves wantPoiId against the fetched POIs and draws the cell
+    await _tentFetchPOIs(id, { quiet: true });
+}
+
+function tentRemoveBySpec(spec) {
+    const q = _tentQuestions.find((x) => x.centerLat !== null && _tentSpec(x) === spec);
+    if (!q) return;
+    _tentClearLayers(q);
+    _tentQuestions.splice(_tentQuestions.indexOf(q), 1);
+    _tentRenderCards();
 }
 
 // ── Render question cards ─────────────────────────────────────────────────────

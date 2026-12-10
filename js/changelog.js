@@ -1,5 +1,21 @@
 const CHANGELOG = [
     {
+        date: '2026-12-10',
+        text: 'Transit Lines: after choosing a city, all its rail lines (subway, S-Bahn, tram, trains) are listed with a checkbox each – tick to draw, untick to remove',
+    },
+    {
+        date: '2026-12-10',
+        text: 'Self-hosting: optional server that caches all OSM lookups (fast reloads, no more 502s), stores one shared password-protected game synced live between devices, and keeps named preset maps',
+    },
+    {
+        date: '2026-12-10',
+        text: 'Transit Lines: every line now shows its stations as dots (hover or tap for the name); lines that fail to load can be retried',
+    },
+    {
+        date: '2026-12-10',
+        text: 'The map is saved automatically (in the browser, or on the server during a game) instead of living in the address bar; the 🔗 button still copies a share link, now including the game area',
+    },
+    {
         date: '2026-07-12',
         text: 'Transit Lines: trains and ferries can now be drawn too (e.g. Sydney T1, F1) – section renamed from Bus Routes',
     },

@@ -85,10 +85,14 @@
     <script src="langs/de.js"></script>
     <script src="langs/en.js"></script>
     <script>
+      // Language: ?lang= in a shared link, else the choice remembered on this
+      // device, else the browser language.
       const _urlLang = new URLSearchParams(location.search).get("lang");
+      if (_urlLang === "de" || _urlLang === "en") localStorage.setItem("hs.lang", _urlLang);
+      const _storedLang = localStorage.getItem("hs.lang");
       const _activeLang =
-        _urlLang === "de" || _urlLang === "en"
-          ? _urlLang
+        _storedLang === "de" || _storedLang === "en"
+          ? _storedLang
           : navigator.language?.startsWith("en")
             ? "en"
             : "de";
@@ -151,6 +155,37 @@
             </button>
             <button class="s-header-close" onclick="closeSidebar()" aria-label="close">✕</button>
           </div>
+        </div>
+      </div>
+
+      <!-- Game + presets (only with the self-hosted server, see js/game.js) -->
+      <div class="section" id="gameSection" style="display: none">
+        <div class="section-title" data-i18n="sec_game">Game</div>
+        <div id="gamePanel"></div>
+        <div class="preset-box">
+          <div class="preset-label" data-i18n="presets_label">Preset maps</div>
+          <div class="row">
+            <select id="presetSelect" onfocus="presetRefresh()" style="flex: 1; min-width: 0">
+              <option value="">–</option>
+            </select>
+            <button onclick="presetLoad()" data-i18n="btn_preset_load">Load</button>
+            <button
+              class="danger"
+              onclick="presetDelete()"
+              data-i18n-title="btn_preset_delete"
+              title="Delete"
+            >
+              🗑
+            </button>
+          </div>
+          <button
+            class="ghost"
+            style="width: 100%"
+            onclick="presetSave()"
+            data-i18n="btn_preset_save"
+          >
+            💾 Save current map as preset…
+          </button>
         </div>
       </div>
 
@@ -238,6 +273,17 @@
             />
             <button onclick="addBusRoute()" data-i18n="btn_add_route">Draw</button>
           </div>
+          <!-- All rail lines of the city, one checkbox each (js/routepicker.js) -->
+          <div id="routeCatalog"></div>
+          <label class="layer-row" for="routeStopsToggle" style="margin: 2px 0 4px">
+            <input
+              type="checkbox"
+              id="routeStopsToggle"
+              checked
+              onchange="setRouteStopsVisible(this.checked)"
+            />
+            <span class="layer-name" data-i18n="lbl_show_route_stops">Show stations</span>
+          </label>
           <div id="busRouteList"></div>
           <div style="margin-top: 8px">
             <button
@@ -1226,6 +1272,8 @@
     <!-- Load order matters: each file may only reference globals from earlier files -->
     <script src="js/config.js"></script>
     <!-- constants (colours, tile URLs, endpoints)   -->
+    <script src="js/api.js"></script>
+    <!-- self-hosted server: apiFetch(), nominatimFetch() -->
     <script src="js/i18n.js"></script>
     <!-- t(), tf(), switchLang(), applyI18n()        -->
     <script src="js/map.js"></script>
@@ -1250,8 +1298,12 @@
     <!-- searchCity(), units (km/mi)                 -->
     <script src="js/gamezone.js"></script>
     <!-- allowed game area (mask + containment)      -->
+    <script src="js/routestops.js"></script>
+    <!-- stations along a transit line (pure helpers) -->
+    <script src="js/routecatalog.js"></script>
+    <!-- all rail lines of a city (pure helpers)     -->
     <script src="js/busroutes.js"></script>
-    <!-- bus route lines                             -->
+    <!-- transit route lines + station dots          -->
     <script src="js/radius.js"></script>
 
     <script src="js/radiusquestions.js"></script>
@@ -1267,22 +1319,27 @@
     <script src="js/stationlength.js"></script>
     <!-- station name length checker           -->
     <script src="js/ui.js"></script>
+    <script src="js/routepicker.js"></script>
+    <!-- pick list of the city's rail lines     -->
 
     <script src="js/geolocate.js"></script>
     <!-- sidebar, print, error popup, helpers        -->
     <script src="js/tentacles.js"></script>
     <!-- tentacle Voronoi questions                   -->
-    <script src="js/permalink.js"></script>
-    <!-- URL state serialisation / restore           -->
+    <script src="js/dialogs.js"></script>
+    <!-- modal dialogs                               -->
+    <script src="js/statemerge.js"></script>
+    <!-- map state shape, compare, merge (pure)      -->
+    <script src="js/state.js"></script>
+    <!-- save / restore the map state, share link    -->
+    <script src="js/game.js"></script>
+    <!-- shared game, presets, start-up (bootApp)    -->
     <script src="js/changelog.js"></script>
     <!-- changelog entries                           -->
 
     <script>
-      // Initialisation
-      applyI18n();
-      initColorMode();
-      loadFromPermalink();
-      renderChangelog();
+      // Initialisation (js/game.js)
+      bootApp();
     </script>
   </body>
 </html>

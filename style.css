@@ -1390,3 +1390,313 @@ button.meas-active:hover {
     border-color: #f85149;
     color: #f85149;
 }
+
+/* ── Game panel + presets (self-hosted server) ─────────────────────────────── */
+.game-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: #c9d1d9;
+    margin-bottom: 6px;
+}
+.game-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: #3fb950;
+}
+.game-dot.local {
+    background: #6e7681;
+}
+.game-dot.locked {
+    background: #f0883e;
+}
+.game-dot.saving {
+    background: #d29922;
+    animation: game-pulse 0.9s ease-in-out infinite;
+}
+.game-dot.offline {
+    background: #f85149;
+}
+@keyframes game-pulse {
+    50% {
+        opacity: 0.35;
+    }
+}
+.game-hint {
+    font-size: 11px;
+    color: #6e7681;
+    margin-bottom: 8px;
+    line-height: 1.4;
+}
+button.game-danger {
+    color: #f85149;
+    border-color: rgba(248, 81, 73, 0.4);
+}
+button.game-danger:hover {
+    background: rgba(248, 81, 73, 0.1);
+    color: #f85149;
+}
+.preset-box {
+    margin-top: 6px;
+    padding-top: 8px;
+    border-top: 1px dashed #21262d;
+}
+.preset-label {
+    font-size: 11px;
+    color: #8b949e;
+    margin-bottom: 5px;
+}
+
+/* A transit line / game area whose data could not be loaded (retry with ↻) */
+.radius-item.route-failed .ri-info {
+    color: #f85149;
+}
+.radius-item.route-failed .dot {
+    opacity: 0.35;
+}
+
+/* ── Pick list of the city's rail lines (js/routepicker.js) ────────────────── */
+#routeCatalog {
+    margin: 4px 0 8px;
+    padding: 8px 0 4px;
+    border-top: 1px dashed #21262d;
+    border-bottom: 1px dashed #21262d;
+}
+.rc-title {
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+.rc-note {
+    font-size: 11px;
+    color: #8b949e;
+    margin-bottom: 6px;
+    line-height: 1.4;
+}
+.rc-note.rc-error {
+    color: #f85149;
+}
+.rc-note button {
+    margin-left: 4px;
+    padding: 1px 8px;
+    font-size: 11px;
+}
+.rc-group {
+    margin-bottom: 6px;
+}
+.rc-group > summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 0;
+    font-size: 11px;
+    color: #8b949e;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+}
+.rc-group > summary::-webkit-details-marker {
+    display: none;
+}
+.rc-group > summary::before {
+    content: '▾';
+    width: 10px;
+}
+.rc-group:not([open]) > summary::before {
+    content: '▸';
+}
+.rc-kind {
+    flex: 1;
+}
+.rc-count {
+    font-family: monospace;
+    text-transform: none;
+}
+.rc-lines {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
+    gap: 4px;
+    padding: 2px 0 4px;
+}
+.rc-line {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    padding: 3px 4px;
+    font-size: 12px;
+    border: 1px solid #30363d;
+    border-left: 3px solid var(--line, transparent);
+    border-radius: 4px;
+    background: #0d1117;
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+.rc-line:hover {
+    border-color: #484f58;
+    border-left-color: var(--line, #484f58);
+}
+.rc-line input {
+    width: 13px;
+    height: 13px;
+    margin: 0;
+    flex-shrink: 0;
+    cursor: pointer;
+    accent-color: #f0883e;
+}
+.rc-line span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+/* Longer line numbers (ICE 28, FLX 10, …) take two or all columns */
+.rc-line.rc-wide {
+    grid-column: span 2;
+}
+.rc-line.rc-full {
+    grid-column: 1 / -1;
+}
+.rc-line.rc-on {
+    color: #f0f6fc;
+    background: #161b22;
+}
+.rc-line.rc-loading span {
+    opacity: 0.55;
+}
+.rc-line.rc-failed {
+    border-color: #f85149;
+    color: #f85149;
+}
+.rc-line.rc-all {
+    border-style: dashed;
+    color: #8b949e;
+}
+
+/* ── Modal dialogs (js/dialogs.js) ─────────────────────────────────────────── */
+.dlg-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(1, 4, 9, 0.72);
+}
+.dlg {
+    width: 100%;
+    max-width: 420px;
+    max-height: 100%;
+    overflow-y: auto;
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    padding: 20px 22px;
+    box-shadow: 0 8px 32px #000a;
+    color: #c9d1d9;
+    font-size: 13px;
+    line-height: 1.5;
+}
+.dlg-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #f0f6fc;
+    margin-bottom: 10px;
+}
+.dlg-body p {
+    margin: 0 0 10px;
+}
+.dlg-body b,
+.dlg-label b {
+    color: #f0f6fc;
+}
+.dlg-warning {
+    background: rgba(248, 81, 73, 0.1);
+    border: 1px solid rgba(248, 81, 73, 0.4);
+    border-radius: 6px;
+    color: #ff7b72;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    font-weight: 600;
+}
+.dlg-field {
+    display: block;
+    margin-bottom: 10px;
+}
+.dlg-label {
+    display: block;
+    font-size: 12px;
+    color: #8b949e;
+    margin-bottom: 4px;
+}
+.dlg-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    user-select: all;
+}
+.dlg-input {
+    width: 100%;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    color: #c9d1d9;
+    padding: 7px 10px;
+    border-radius: 6px;
+    font-size: 14px;
+}
+.dlg-hint {
+    display: block;
+    font-size: 11px;
+    color: #6e7681;
+    margin-top: 4px;
+}
+.dlg-error {
+    color: #f85149;
+    font-size: 12px;
+    min-height: 0;
+}
+.dlg-error:not(:empty) {
+    margin-bottom: 10px;
+}
+.dlg-buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+.dlg-buttons button,
+.dlg-extras button {
+    padding: 7px 14px;
+}
+.dlg-ok.dlg-danger {
+    background: #da3633;
+    color: #fff;
+    flex: 1;
+}
+.dlg-ok.dlg-danger:hover:not(:disabled) {
+    background: #f85149;
+}
+.dlg button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+.dlg-extras {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid #21262d;
+}
+.dlg-extras:empty {
+    display: none;
+}
+.dlg-extras button {
+    flex: 1;
+    font-size: 12px;
+}
+.dlg-busy {
+    cursor: progress;
+}

@@ -414,14 +414,20 @@ out center bb tags;`,
 
 // ── Layer state ───────────────────────────────────────────────────────────────
 let activeLayers = {};
+// Layers the player switched on. Unlike activeLayers this also holds layers
+// whose Overpass request failed, so a server hiccup never removes a layer
+// from the saved map state – toggling it off and on retries the request.
+const wantedLayers = new Set();
 const layerDataCache = {}; // id → last Overpass response (used for re-colour without re-fetch)
 
 // ── Toggle layer on/off ───────────────────────────────────────────────────────
 async function toggleLayer(id, enabled) {
     if (enabled) {
+        wantedLayers.add(id);
         if (!currentCity) await searchCity();
         await loadLayer(id);
     } else {
+        wantedLayers.delete(id);
         removeLayer(id);
         delete layerDataCache[id];
     }
@@ -435,6 +441,7 @@ async function loadLayer(id) {
 
     const def = LAYER_DEFS[id];
     if (!def) return;
+    wantedLayers.add(id);
 
     const cntEl = document.getElementById('cnt-' + id);
     if (cntEl) cntEl.textContent = '…';
@@ -509,8 +516,37 @@ function updateLayerDots() {
 
 // ── Remove all layers ─────────────────────────────────────────────────────────
 function clearAllLayers() {
+    wantedLayers.clear();
     Object.keys(activeLayers).forEach(removeLayer);
     document.querySelectorAll('[id^="lyr-"]').forEach((cb) => (cb.checked = false));
+    document.querySelectorAll('.layer-count').forEach((el) => (el.textContent = ''));
+    document.getElementById('bnd-plz')?.classList.remove('active');
     updatePermalink();
+    updateLayerFabBadge();
+}
+
+// ── Saved-state interface (see state.js) ──────────────────────────────────────
+function layersSerialise() {
+    return [...wantedLayers].sort();
+}
+
+// Switch a layer on/off programmatically, keeping its sidebar control in sync.
+// Only layers with a visible control (checkbox or zone-panel button) are
+// restored, so a stale id can never produce a layer that cannot be turned off.
+async function layerSetWanted(id, on) {
+    const cb = document.getElementById('lyr-' + id);
+    const bndBtn = document.getElementById('bnd-' + id);
+    if (!Object.hasOwn(LAYER_DEFS, id) || (!cb && !bndBtn)) return;
+
+    if (cb) cb.checked = on;
+    if (bndBtn) bndBtn.classList.toggle('active', on);
+    if (on) {
+        wantedLayers.add(id);
+        await loadLayer(id);
+    } else {
+        wantedLayers.delete(id);
+        removeLayer(id);
+        delete layerDataCache[id];
+    }
     updateLayerFabBadge();
 }

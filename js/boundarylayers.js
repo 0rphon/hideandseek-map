@@ -5,18 +5,13 @@
 // map with `style`. Returns { layer, uid } or null on any failure.
 async function nominatimBoundaryLayer(latlng, zoom, style) {
     try {
-        const res = await fetch(
-            'https://nominatim.openstreetmap.org/reverse?' +
-                new URLSearchParams({
-                    lat: latlng.lat,
-                    lon: latlng.lng,
-                    format: 'json',
-                    polygon_geojson: 1,
-                    zoom,
-                }),
-        );
-        if (!res.ok) return null;
-        const data = await res.json();
+        const data = await nominatimFetch('reverse', {
+            lat: latlng.lat,
+            lon: latlng.lng,
+            format: 'json',
+            polygon_geojson: 1,
+            zoom,
+        });
         if (!data.geojson) return null;
         return {
             layer: L.geoJSON(data.geojson, { style, interactive: false }).addTo(map),
@@ -29,6 +24,9 @@ async function nominatimBoundaryLayer(latlng, zoom, style) {
 
 // ── Admin boundary layers (Nominatim polygon) ─────────────────────────────────
 const adminBoundaryMap = {}; // id → L.Layer | null
+// Levels the player switched on – kept even when loading failed, so the saved
+// map state never loses a level to a server hiccup (off + on retries).
+const wantedBoundaries = new Set();
 
 const ADMIN_BOUNDARY_DEFS = {
     admin1: { zoom: 14, color: '#a68500', fillOpacity: 0.2 },
@@ -48,12 +46,9 @@ registerPopoverClickOutside('boundaryPopover', 'boundaryFab');
 // The PLZ layer itself lives in activeLayers and is removed by clearAllLayers();
 // here we only reset its button state.
 function clearAllBoundaryLayers() {
-    Object.keys(adminBoundaryMap).forEach((id) => {
-        map.removeLayer(adminBoundaryMap[id]);
-        delete adminBoundaryMap[id];
-        document.getElementById('bnd-' + id)?.classList.remove('active');
-    });
+    [...wantedBoundaries].forEach((id) => boundarySetWanted(id, false));
     document.getElementById('bnd-plz')?.classList.remove('active');
+    updatePermalink();
 }
 
 // ── Toggle a boundary layer on/off ───────────────────────────────────────────
@@ -61,30 +56,52 @@ async function toggleBoundaryLayer(id) {
     const btn = document.getElementById('bnd-' + id);
 
     if (id === 'plz') {
-        const wasActive = !!activeLayers.plz;
-        await toggleLayer('plz', !wasActive);
-        if (btn) btn.classList.toggle('active', !!activeLayers.plz);
+        const turnOn = !wantedLayers.has('plz');
+        if (btn) btn.classList.toggle('active', turnOn);
+        await toggleLayer('plz', turnOn);
         return;
     }
 
-    if (adminBoundaryMap[id]) {
-        map.removeLayer(adminBoundaryMap[id]);
+    const turnOn = !wantedBoundaries.has(id);
+    const done = boundarySetWanted(id, turnOn);
+    updatePermalink();
+    await done;
+}
+
+// Switch an admin level on/off (also used when restoring a saved map state).
+async function boundarySetWanted(id, on) {
+    if (!Object.hasOwn(ADMIN_BOUNDARY_DEFS, id)) return;
+    const btn = document.getElementById('bnd-' + id);
+
+    if (!on) {
+        wantedBoundaries.delete(id);
+        if (adminBoundaryMap[id]) map.removeLayer(adminBoundaryMap[id]);
         delete adminBoundaryMap[id];
         if (btn) btn.classList.remove('active');
         return;
     }
 
+    wantedBoundaries.add(id);
     if (btn) btn.classList.add('active');
     setStatus(t('status_admin_loading'), 'loading');
 
     try {
-        adminBoundaryMap[id] = await _loadAdminBoundaryLayer(id);
+        const layer = await _loadAdminBoundaryLayer(id);
+        // Switched off again (or loaded twice) while the request was running
+        if (!wantedBoundaries.has(id)) {
+            map.removeLayer(layer);
+            return;
+        }
+        if (adminBoundaryMap[id]) map.removeLayer(adminBoundaryMap[id]);
+        adminBoundaryMap[id] = layer;
         setStatus(t('status_ready'), '');
     } catch (e) {
-        delete adminBoundaryMap[id];
-        if (btn) btn.classList.remove('active');
         setStatus(tf('status_err', e.message), 'error');
     }
+}
+
+function boundarySerialise() {
+    return [...wantedBoundaries].sort();
 }
 
 // ── Internal: fetch + draw one panel boundary layer ──────────────────────────
@@ -105,16 +122,7 @@ async function _loadAdminBoundaryLayer(id) {
 // ── Reload all active admin boundary layers after city change ─────────────────
 async function reloadActiveBoundaryLayers() {
     const plzBtn = document.getElementById('bnd-plz');
-    if (plzBtn) plzBtn.classList.toggle('active', !!activeLayers.plz);
+    if (plzBtn) plzBtn.classList.toggle('active', wantedLayers.has('plz'));
 
-    for (const id of Object.keys(ADMIN_BOUNDARY_DEFS)) {
-        if (!adminBoundaryMap[id]) continue;
-        map.removeLayer(adminBoundaryMap[id]);
-        delete adminBoundaryMap[id];
-        try {
-            adminBoundaryMap[id] = await _loadAdminBoundaryLayer(id);
-        } catch (_) {
-            /* skip silently */
-        }
-    }
+    await Promise.all([...wantedBoundaries].map((id) => boundarySetWanted(id, true)));
 }

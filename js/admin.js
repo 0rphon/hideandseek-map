@@ -24,18 +24,13 @@ const BOUNDARY_STYLES = [
 ];
 
 async function reverseGeocode(latlng) {
-    const res = await fetch(
-        'https://nominatim.openstreetmap.org/reverse?' +
-            new URLSearchParams({
-                lat: latlng.lat,
-                lon: latlng.lng,
-                format: 'json',
-                addressdetails: 1,
-                zoom: 14,
-            }),
-    );
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
+    return nominatimFetch('reverse', {
+        lat: latlng.lat,
+        lon: latlng.lng,
+        format: 'json',
+        addressdetails: 1,
+        zoom: 14,
+    });
 }
 
 function extractAdminLevel(address, fields) {

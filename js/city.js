@@ -2,6 +2,9 @@
 
 // ── Currently displayed city ──────────────────────────────────────────────────
 let currentCity = null;
+// Search term of the current city – this (not the resolved place) is what the
+// saved map state stores; the server cache makes it resolve the same for everyone.
+let cityQuery = '';
 
 // ── Unit system (metric | imperial) ──────────────────────────────────────────
 let units = 'metric';
@@ -33,27 +36,25 @@ function setUnits(u) {
     document.getElementById('unitMi').className = u === 'imperial' ? '' : 'ghost';
     document.getElementById('unitLabelRadius').textContent = tf('lbl_radius', unitStr());
     document.getElementById('unitLabelStep').textContent = tf('lbl_step', unitStr());
-    updatePermalink();
+    // A display preference of this device – not part of the shared map state
+    localStorage.setItem('hs.units', u);
 }
 
 // ── City search via Nominatim ─────────────────────────────────────────────────
-async function searchCity() {
+// fit: zoom the map to the city (off when a saved view is being restored)
+async function searchCity({ fit = true } = {}) {
     const name = document.getElementById('cityInput').value.trim();
     if (!name) return;
 
     setStatus(t('status_searching'), 'loading');
 
     try {
-        const res = await fetch(
-            'https://nominatim.openstreetmap.org/search?' +
-                new URLSearchParams({
-                    q: name,
-                    format: 'json',
-                    limit: 5,
-                    addressdetails: 1,
-                }),
-        );
-        const data = await res.json();
+        const data = await nominatimFetch('search', {
+            q: name,
+            format: 'json',
+            limit: 5,
+            addressdetails: 1,
+        });
 
         if (!Array.isArray(data) || data.length === 0) {
             setStatus(t('status_not_found'), 'error');
@@ -73,21 +74,29 @@ async function searchCity() {
             osm_id: best.osm_id,
         };
 
+        cityQuery = name;
         document.getElementById('cityHint').textContent = best.display_name;
+        // Not awaited: the list of the city's rail lines fills in on its own
+        routeCatalogCityChanged();
 
-        map.fitBounds([
-            [currentCity.bbox[0], currentCity.bbox[2]],
-            [currentCity.bbox[1], currentCity.bbox[3]],
-        ]);
-
-        // Reload active layers for the new city
-        const activeIds = Object.keys(activeLayers);
-        clearAllLayers();
-        for (const id of activeIds) {
-            const cb = document.getElementById('lyr-' + id);
-            if (cb) cb.checked = true;
-            await loadLayer(id);
+        if (fit) {
+            // Not animated: Leaflet ignores (or later reverts) any view change
+            // made while a zoom animation runs, and restoring a saved map
+            // issues several of them in quick succession.
+            map.fitBounds(
+                [
+                    [currentCity.bbox[0], currentCity.bbox[2]],
+                    [currentCity.bbox[1], currentCity.bbox[3]],
+                ],
+                { animate: false },
+            );
         }
+
+        // Reload the wanted layers for the new city (in parallel – the server
+        // cache answers at once, and limits how hard Overpass is hit otherwise)
+        const wantedIds = [...wantedLayers];
+        clearAllLayers();
+        await Promise.all(wantedIds.map((id) => layerSetWanted(id, true)));
 
         setStatus(tf('status_map', best.display_name.split(',')[0]), 'ok');
         updatePermalink();
