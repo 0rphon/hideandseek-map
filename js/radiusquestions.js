@@ -185,6 +185,20 @@ function clearAllRadiusQuestions() {
     updatePermalink();
 }
 
+// ── The remove buttons ask first (see confirmRemoval in ui.js) ────────────────
+// A card that has no centre yet holds no question – it goes without asking.
+async function askRemoveRadiusQuestion(id) {
+    const idx = _rqQuestions.findIndex((x) => x.id === id);
+    if (idx === -1) return;
+    const empty = _rqQuestions[idx].lat === null;
+    if (empty || (await confirmRemoval(tf('confirm_del_rq', idx + 1)))) removeRadiusQuestion(id);
+}
+
+async function askClearAllRadiusQuestions() {
+    const count = _rqQuestions.filter((q) => q.lat !== null).length;
+    if (!count || (await confirmRemoval(tf('confirm_del_rqs', count)))) clearAllRadiusQuestions();
+}
+
 function rqSetRadius(id, val) {
     const q = _rqQuestions.find((x) => x.id === id);
     if (!q) return;
@@ -285,7 +299,7 @@ function _rqRenderCards() {
 <div class="tent-card" id="rq-${q.id}">
   <div class="tent-card-hdr">
     <span class="tent-card-title">${tf('rq_card_title', i + 1)}</span>
-    <button class="ghost tent-card-del" onclick="removeRadiusQuestion(${q.id})" title="Remove">✕</button>
+    <button class="ghost tent-card-del" onclick="askRemoveRadiusQuestion(${q.id})" title="Remove">✕</button>
   </div>
   <div class="row" style="align-items:center;margin-bottom:6px">
     <input type="number" value="${q.km % 1 === 0 ? radiusVal : radiusVal.toFixed(2)}" min="0.05" step="0.05" style="max-width:80px"

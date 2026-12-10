@@ -356,6 +356,17 @@ function clearAllTentacles() {
     updatePermalink();
 }
 
+// ── The ✕ of a card asks first (see confirmRemoval in ui.js) ──────────────────
+// A card that has no centre yet holds no question – it goes without asking.
+async function askRemoveTentacleQuestion(id) {
+    const idx = _tentQuestions.findIndex((x) => x.id === id);
+    if (idx === -1) return;
+    const empty = _tentQuestions[idx].centerLat === null;
+    if (empty || (await confirmRemoval(tf('confirm_del_tent', idx + 1)))) {
+        removeTentacleQuestion(id);
+    }
+}
+
 function tentSetRadius(id, val) {
     const q = _tentQuestions.find((x) => x.id === id);
     if (!q) return;
@@ -489,7 +500,7 @@ function _tentRenderCards() {
 <div class="tent-card" id="tent-${q.id}">
   <div class="tent-card-hdr">
     <span class="tent-card-title">${tf('tent_card_title', i + 1)}</span>
-    <button class="ghost tent-card-del" onclick="removeTentacleQuestion(${q.id})" title="Remove">✕</button>
+    <button class="ghost tent-card-del" onclick="askRemoveTentacleQuestion(${q.id})" title="Remove">✕</button>
   </div>
   <div class="row" style="margin-bottom:6px">
     <input type="number" value="${q.radius}" min="1" max="9999" step="1" style="max-width:70px"

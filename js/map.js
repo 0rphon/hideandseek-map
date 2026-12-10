@@ -1,8 +1,10 @@
 'use strict';
 
 // ── Map initialisation ────────────────────────────────────────────────────────
+// No +/- buttons: the map is zoomed by pinching, the mouse wheel or a double
+// click, and the corner stays free.
 const map = L.map('map', {
-    zoomControl: true,
+    zoomControl: false,
 }).setView([50, 10], 5);
 
 // ── Active tile layer ─────────────────────────────────────────────────────────

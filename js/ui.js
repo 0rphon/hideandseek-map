@@ -85,6 +85,26 @@ function clearQuestions() {
     setStatus(t('status_questions_cleared'), 'ok');
 }
 
+// ── Deleting questions asks first ─────────────────────────────────────────────
+// In a game a removed question is gone for everyone, and a ✕ is quickly hit
+// by accident on a phone. So every button that removes questions asks before
+// it does (the ask…() functions here and next to each tool). Removals that
+// arrive from another device or with a new map are not asked about.
+function confirmRemoval(text) {
+    return confirmDialog({
+        title: t('confirm_del_title'),
+        bodyHtml: `<p>${esc(text)}</p><p class="dlg-note">${esc(t('confirm_del_note'))}</p>`,
+        okLabel: t('btn_confirm_del'),
+        danger: true,
+    });
+}
+
+async function askClearQuestions() {
+    const count = radiusSerialise().length + rqSerialise().length + tentSerialise().length;
+    // Nothing asked yet: only measurements and markers get tidied away
+    if (!count || (await confirmRemoval(tf('confirm_del_all', count)))) clearQuestions();
+}
+
 // Map maker: empty the map (play area, lines, layers) – the city stays.
 function clearMapSetup() {
     clearScratch();
@@ -95,6 +115,31 @@ function clearMapSetup() {
     updatePermalink();
     setStatus(t('status_map_cleared'), 'ok');
 }
+
+// ── Map menu (lower right) ────────────────────────────────────────────────────
+// One button on the map; the map tools (location, layers, zones, style, print)
+// unfold above it and fold away again, so the map stays free on a phone.
+function setMapMenuOpen(open) {
+    document.getElementById('mapMenu').classList.toggle('open', open);
+    document.getElementById('mapMenuFab').setAttribute('aria-expanded', String(open));
+}
+
+function toggleMapMenu() {
+    setMapMenuOpen(!document.getElementById('mapMenu').classList.contains('open'));
+}
+
+// A menu entry was chosen: fold the menu away, then do what the entry does
+function mapMenuPick(action) {
+    setMapMenuOpen(false);
+    action();
+}
+
+document.addEventListener('click', (e) => {
+    if (!document.getElementById('mapMenu').contains(e.target)) setMapMenuOpen(false);
+});
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') setMapMenuOpen(false);
+});
 
 // ── Map style popover ─────────────────────────────────────────────────────────
 function toggleStylePopover() {

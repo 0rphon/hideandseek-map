@@ -1,9 +1,13 @@
 //! The single shared, password-protected game.
 //!
-//! One game at most. Its state is an opaque JSON object with a version counter;
+//! One game at most. Its state is a JSON object with a version counter;
 //! clients write with optimistic concurrency (`baseVersion`) and read with an
 //! optional long-poll. Every create/update/reset bumps a `watch` channel that
 //! wakes the long-pollers.
+//!
+//! The state itself is only for those who know the password (the seekers).
+//! The map the game is played on – city, play area, transit lines – is kept
+//! beside it and is public, so the hiders can look at it too (`/game/map`).
 
 use std::{
     io,
@@ -44,6 +48,30 @@ const MAX_WAIT_SECS: u64 = 30;
 /// server answers 503 instead.
 const AUTH_QUEUE_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// The members of a game state that describe its map. Everything else is what
+/// was asked and answered during the game, and never leaves the state.
+const MAP_KEYS: [&str; 6] = ["v", "city", "layers", "bnd", "gz", "route"];
+/// The members that tell one map from another. Layers are left out on
+/// purpose: switching one on during a game is not a new map (and says
+/// something about the questions being asked).
+const MAP_IDENTITY_KEYS: [&str; 3] = ["city", "gz", "route"];
+
+/// The map part of a game state.
+fn map_of(state: &Value) -> Value {
+    let map = MAP_KEYS
+        .iter()
+        .filter_map(|&key| Some((key.to_owned(), state.get(key)?.clone())))
+        .collect();
+    Value::Object(map)
+}
+
+/// Whether `state` is still played on `map`.
+fn same_map(map: &Value, state: &Value) -> bool {
+    MAP_IDENTITY_KEYS
+        .iter()
+        .all(|&key| map.get(key) == state.get(key))
+}
+
 /// Exactly what is stored in `game.json`.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,6 +86,13 @@ struct Game {
     /// Bearer token shared by everyone who knows the password.
     token: String,
     state: Arc<Value>,
+    /// The map of the game, as it was when the game was started or last put
+    /// on another map. Public (`GET /api/game/map`).
+    #[serde(default)]
+    map: Arc<Value>,
+    /// Counts the maps this game has been played on.
+    #[serde(default)]
+    map_version: u64,
 }
 
 pub(crate) struct GameStore {
@@ -78,10 +113,15 @@ impl GameStore {
             Ok(bytes) => {
                 // Refuse to start rather than run without (and later overwrite) a
                 // game file we cannot read.
-                let game: Game = serde_json::from_slice(&bytes)
+                let mut game: Game = serde_json::from_slice(&bytes)
                     .map_err(|e| format!("{} is not a valid game file: {e}", path.display()))?;
                 if !game.state.is_object() || !is_valid_id(&game.id) || game.token.is_empty() {
                     return Err(format!("{} is not a valid game file", path.display()).into());
+                }
+                // Written before the map was kept separately
+                if !game.map.is_object() {
+                    game.map = Arc::new(map_of(&game.state));
+                    game.map_version = 1;
                 }
                 logln!(
                     "game loaded: id={} name={:?} version={}",
@@ -217,6 +257,7 @@ pub(crate) async fn status(State(app): State<Shared>, headers: HeaderMap) -> Jso
                 "createdAt": g.created_at,
                 "updatedAt": g.updated_at,
                 "version": g.version,
+                "mapVersion": g.map_version,
             }),
             token_matches(&headers, &g.token),
         ),
@@ -263,6 +304,8 @@ pub(crate) async fn create(
             version: 1,
             password_hash,
             token: random_hex(32).map_err(|e| ApiError::internal("game token", e))?,
+            map: Arc::new(map_of(&state)),
+            map_version: 1,
             state: Arc::new(state),
         };
 
@@ -284,6 +327,20 @@ pub(crate) async fn create(
     })
     .await?;
     Ok((StatusCode::CREATED, Json(body)).into_response())
+}
+
+/// `GET /api/game/map` — no auth on purpose: the hiders have no password, and
+/// they need the map to pick a station inside the play area. It holds no
+/// questions and no answers (see `MAP_KEYS`).
+pub(crate) async fn get_map(State(app): State<Shared>) -> Result<Json<Value>, ApiError> {
+    let guard = app.game.current.read().await;
+    let game = guard.as_ref().ok_or_else(no_game)?;
+    Ok(Json(json!({
+        "id": game.id,
+        "name": game.name,
+        "mapVersion": game.map_version,
+        "map": &*game.map,
+    })))
 }
 
 #[derive(Deserialize)]
@@ -436,6 +493,10 @@ pub(crate) async fn put_state(
         next.version += 1;
         next.updated_at = now_secs().max(next.updated_at);
         next.state = Arc::new(req.state);
+        if !same_map(&next.map, &next.state) {
+            next.map = Arc::new(map_of(&next.state));
+            next.map_version += 1;
+        }
         store.persist(&next).await?;
         let version = next.version;
         *current = Some(next);
@@ -521,6 +582,40 @@ mod tests {
         assert!(!token_matches(&headers("Bearer s3cret0"), "s3cret"));
         assert!(!token_matches(&headers("Bearer "), "s3cret"));
         assert!(!token_matches(&HeaderMap::new(), "s3cret"));
+    }
+
+    #[test]
+    fn the_map_is_the_setup_part_of_a_state() {
+        let state = json!({
+            "v": 1, "city": "Berlin", "layers": ["hospital"], "bnd": ["plz"],
+            "gz": ["o:R62422"], "route": ["U2", "S1"],
+            "r": ["52.5,13.4,1000"], "rq": ["1"], "tent": ["x"], "future": true,
+        });
+        let map = map_of(&state);
+        assert_eq!(
+            map,
+            json!({
+                "v": 1, "city": "Berlin", "layers": ["hospital"], "bnd": ["plz"],
+                "gz": ["o:R62422"], "route": ["U2", "S1"],
+            })
+        );
+        assert_eq!(map_of(&json!({ "r": ["x"] })), json!({}));
+
+        assert!(same_map(&map, &state));
+        // Questions and layers come and go on the same map …
+        assert!(same_map(
+            &map,
+            &json!({ "city": "Berlin", "gz": ["o:R62422"], "route": ["U2", "S1"] })
+        ));
+        // … another city, play area or set (or order) of lines is another map.
+        for other in [
+            json!({ "city": "Potsdam", "gz": ["o:R62422"], "route": ["U2", "S1"] }),
+            json!({ "city": "Berlin", "gz": [], "route": ["U2", "S1"] }),
+            json!({ "city": "Berlin", "gz": ["o:R62422"], "route": ["S1", "U2"] }),
+            json!({ "city": "Berlin", "gz": ["o:R62422"] }),
+        ] {
+            assert!(!same_map(&map, &other), "{other}");
+        }
     }
 
     #[tokio::test]

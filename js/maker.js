@@ -39,6 +39,7 @@ async function enterMaker() {
         appMode = 'maker';
         gameInfo = null;
         gameBase = null;
+        lobbyMap = null;
         clearScratch();
 
         const draft = makerLoadDraft();

@@ -527,52 +527,97 @@ button.meas-active:hover {
     padding: 6px 0;
 }
 
-/* ── FABs (floating action buttons) ──────────────── */
-#printFab,
-#styleFab,
-#boundaryFab,
-#layerFab,
-#locateFab {
+/* ── Map menu (lower right) ───────────────────────── */
+/* One button; its entries unfold above it (ui.js). */
+#mapMenu {
     position: fixed;
     right: 12px;
+    bottom: 30px;
     z-index: 1200;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    pointer-events: none; /* only the button and the entries take clicks */
+}
+#mapMenuFab {
+    pointer-events: auto;
+    position: relative;
     width: 44px;
     height: 44px;
     border-radius: 12px;
     background: #161b22;
     border: 1px solid #30363d;
     color: #c9d1d9;
-    font-size: 20px;
+    font-size: 22px;
     box-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
     padding: 0;
     line-height: 1;
     display: flex;
     align-items: center;
     justify-content: center;
-    overflow: visible;
 }
-#printFab {
-    bottom: 30px;
-}
-#styleFab {
-    bottom: 84px;
-}
-#boundaryFab {
-    bottom: 138px;
-}
-#layerFab {
-    bottom: 192px;
-}
-#locateFab {
-    bottom: 246px;
-}
-#printFab:hover,
-#styleFab:hover,
-#boundaryFab:hover,
-#layerFab:hover,
-#locateFab:hover {
+#mapMenuFab:hover,
+#mapMenu.open #mapMenuFab {
     background: #21262d;
     color: #fff;
+}
+/* Folded away, the button still tells what is switched on */
+#mapMenu:has(#layerFab.lp-active) #mapMenuFab {
+    border-color: #f0883e;
+    color: #f0883e;
+}
+#mapMenu:has(#locateFab.geo-active) #mapMenuFab {
+    border-color: #2289ff;
+    color: #2289ff;
+}
+#mapMenu:has(#locateFab.geo-active):has(#layerFab.lp-active) #mapMenuFab {
+    box-shadow:
+        0 0 0 2px #f0883e,
+        0 2px 12px rgba(0, 0, 0, 0.55);
+}
+
+#mapMenuItems {
+    pointer-events: auto;
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 200px;
+    padding: 6px;
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.7);
+}
+#mapMenu.open #mapMenuItems {
+    display: flex;
+}
+.mm-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    min-height: 38px;
+    padding: 6px 10px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: #c9d1d9;
+    font-size: 13px;
+    font-weight: 400;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.mm-item:hover {
+    background: #21262d;
+    color: #fff;
+}
+.mm-ico {
+    width: 22px;
+    font-size: 17px;
+    text-align: center;
+    flex-shrink: 0;
 }
 #locateFab.geo-active {
     background: rgba(34, 137, 255, 0.12);
@@ -585,11 +630,9 @@ button.meas-active:hover {
     color: #f0883e;
 }
 
-/* ── Layer FAB badge ──────────────────────────────── */
+/* ── Number of active layers, in the menu entry ───── */
 .layer-fab-badge {
-    position: absolute;
-    top: -6px;
-    right: -6px;
+    margin-left: auto;
     min-width: 18px;
     height: 18px;
     background: #f0883e;
@@ -602,16 +645,14 @@ button.meas-active:hover {
     justify-content: center;
     padding: 0 4px;
     line-height: 1;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
-    pointer-events: none;
 }
 
 /* ── Layer panel ──────────────────────────────────── */
 #layerPanel {
     position: fixed;
-    right: 64px;
+    right: 12px;
     top: 10px;
-    bottom: 50px;
+    bottom: 84px;
     z-index: 1201;
     width: 240px;
     background: #161b22;
@@ -644,7 +685,7 @@ button.meas-active:hover {
 /* ── Style popover ────────────────────────────────── */
 #stylePopover {
     position: fixed;
-    bottom: 300px;
+    bottom: 84px;
     right: 12px;
     z-index: 1201;
     width: 195px;
@@ -664,7 +705,7 @@ button.meas-active:hover {
 /* ── Boundary popover ─────────────────────────────── */
 #boundaryPopover {
     position: fixed;
-    bottom: 192px;
+    bottom: 84px;
     right: 12px;
     z-index: 1201;
     width: 210px;
@@ -768,11 +809,9 @@ button.meas-active:hover {
     #statusToast,
     #sidebarBackdrop,
     #errorOverlay,
-    #printFab,
-    #styleFab,
+    #mapMenu,
     #stylePopover,
-    #layerFab,
-    #locateFab,
+    #boundaryPopover,
     #layerPanel {
         display: none !important;
     }
@@ -884,9 +923,9 @@ button.meas-active:hover {
         display: flex !important;
     }
 
-    /* Push the Leaflet zoom control below the menu button (12px top + 42px height) */
-    .leaflet-left .leaflet-control-zoom {
-        margin-top: 64px;
+    /* Below the menu button and the status toast (12px top + 42px height) */
+    #layerPanel {
+        top: 64px;
     }
 
     /* Mobile status toast: mirrors #status next to the menu button */
@@ -1388,11 +1427,12 @@ button.meas-active:hover {
 
 /* ── Modes: map maker / play (js/modes.js sets the body classes) ───────────── */
 /* maker-only: map maker · play-only: play · game-only: a joined game ·
-   not-lobby: everywhere but play mode without a joined game */
+   not-lobby: wherever there is a map on screen – not in play mode without a
+   game (.viewing: the lobby showing the running game's map) */
 body:not(.mode-maker) .maker-only,
 body:not(.mode-play) .play-only,
 body:not(.in-game) .game-only,
-body.mode-play:not(.in-game) .not-lobby {
+body.mode-play:not(.in-game):not(.viewing) .not-lobby {
     display: none !important;
 }
 /* While the app starts neither mode is set: show nothing mode-specific */
@@ -1708,6 +1748,10 @@ button.game-danger:hover {
 .dlg-body b,
 .dlg-label b {
     color: #f0f6fc;
+}
+.dlg-body p.dlg-note {
+    font-size: 12px;
+    color: #8b949e;
 }
 .dlg-warning {
     background: rgba(248, 81, 73, 0.1);

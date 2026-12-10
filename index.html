@@ -360,7 +360,7 @@
             <button
               class="ghost"
               style="width: 100%"
-              onclick="clearAllRadii()"
+              onclick="askClearAllRadii()"
               data-i18n="btn_clear_radii"
             >
               Remove all radii
@@ -388,7 +388,7 @@
           <button
             class="ghost"
             style="width: 100%; margin-top: 6px"
-            onclick="clearAllRadiusQuestions()"
+            onclick="askClearAllRadiusQuestions()"
             data-i18n="btn_clear_rq"
           >
             Remove all questions
@@ -674,7 +674,7 @@
         <button
           class="danger"
           style="width: 100%"
-          onclick="clearQuestions()"
+          onclick="askClearQuestions()"
           data-i18n="btn_clear_questions"
         >
           Remove all questions
@@ -711,16 +711,60 @@
     <!-- ════════ MAP ════════ -->
     <div id="map"></div>
 
-    <!-- ════════ BOUNDARY FAB ════════ -->
-    <button
-      id="boundaryFab"
-      onclick="toggleBoundaryPopover()"
-      data-i18n-title="fab_boundary_title"
-      title="Zones &amp; Admin Levels"
-      aria-label="Zones &amp; Admin Levels"
-    >
-      🗂
-    </button>
+    <!-- ════════ MAP MENU (lower right) ════════ -->
+    <!-- One button; the map tools unfold above it and fold away again. -->
+    <div id="mapMenu">
+      <div id="mapMenuItems" role="menu">
+        <button
+          id="locateFab"
+          class="mm-item"
+          role="menuitem"
+          onclick="mapMenuPick(toggleGeolocate)"
+        >
+          <span class="mm-ico">🎯</span><span data-i18n="fab_locate_title">Show my location</span>
+        </button>
+        <button
+          id="layerFab"
+          class="mm-item"
+          role="menuitem"
+          onclick="mapMenuPick(toggleLayerPanel)"
+        >
+          <span class="mm-ico">📍</span><span data-i18n="fab_layer_title">POI Layers</span
+          ><span id="layerFabBadge" class="layer-fab-badge"></span>
+        </button>
+        <button
+          id="boundaryFab"
+          class="mm-item"
+          role="menuitem"
+          onclick="mapMenuPick(toggleBoundaryPopover)"
+        >
+          <span class="mm-ico">🗂</span
+          ><span data-i18n="fab_boundary_title">Zones &amp; Admin Levels</span>
+        </button>
+        <button
+          id="styleFab"
+          class="mm-item"
+          role="menuitem"
+          onclick="mapMenuPick(toggleStylePopover)"
+        >
+          <span class="mm-ico">🗺</span><span data-i18n="fab_style_title">Choose map style</span>
+        </button>
+        <button id="printFab" class="mm-item" role="menuitem" onclick="mapMenuPick(printMap)">
+          <span class="mm-ico">🖨</span><span data-i18n="fab_print_title">Print / Save as PDF</span>
+        </button>
+      </div>
+      <button
+        id="mapMenuFab"
+        onclick="toggleMapMenu()"
+        data-i18n-title="fab_menu_title"
+        title="Map menu"
+        aria-label="Map menu"
+        aria-haspopup="menu"
+        aria-expanded="false"
+      >
+        ⚙
+      </button>
+    </div>
 
     <div id="boundaryPopover">
       <div class="pp-label" data-i18n="bnd_zones">Zones</div>
@@ -747,17 +791,6 @@
         <span data-i18n="lyr_admin4">Level 4 (State)</span>
       </button>
     </div>
-
-    <!-- ════════ MAP STYLE FAB ════════ -->
-    <button
-      id="styleFab"
-      onclick="toggleStylePopover()"
-      data-i18n-title="fab_style_title"
-      title="Choose map style"
-      aria-label="Choose map style"
-    >
-      🗺
-    </button>
 
     <div id="stylePopover">
       <div class="pp-label" data-i18n="style_label">Map style</div>
@@ -828,39 +861,6 @@
         Colour-blind safe
       </button>
     </div>
-
-    <!-- ════════ PRINT FAB ════════ -->
-    <button
-      id="printFab"
-      onclick="printMap()"
-      data-i18n-title="fab_print_title"
-      title="Print / Save as PDF"
-      aria-label="Print / Save as PDF"
-    >
-      🖨
-    </button>
-
-    <!-- ════════ LOCATE FAB ════════ -->
-    <button
-      id="locateFab"
-      onclick="toggleGeolocate()"
-      data-i18n-title="fab_locate_title"
-      title="Show my location"
-      aria-label="Show my location"
-    >
-      🎯
-    </button>
-
-    <!-- ════════ LAYER FAB ════════ -->
-    <button
-      id="layerFab"
-      onclick="toggleLayerPanel()"
-      data-i18n-title="fab_layer_title"
-      title="POI-Layer"
-      aria-label="POI-Layer"
-    >
-      📍<span id="layerFabBadge" class="layer-fab-badge"></span>
-    </button>
 
     <div id="layerPanel">
       <div class="lp-header">

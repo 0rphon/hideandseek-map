@@ -127,7 +127,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ── Map view (per device, never shared) ───────────────────────────────────────
-// Remembered separately for the map maker and for the joined game.
+// Remembered separately for the map maker, the joined game and the lobby.
 function _readViews() {
     try {
         return JSON.parse(localStorage.getItem(VIEW_KEY)) ?? {};
@@ -136,13 +136,22 @@ function _readViews() {
     }
 }
 
+// Which remembered view belongs to what is on screen: { key, id } – none
+// while starting up and in the lobby without a game.
+function _viewSlot() {
+    if (appMode === 'maker') return { key: 'maker', id: null };
+    if (inGame()) return { key: 'game', id: gameInfo.id };
+    if (viewingGameMap()) return { key: 'lobby', id: lobbyMap.id };
+    return null;
+}
+
 function saveView() {
-    if (appMode === 'boot' || (appMode === 'play' && !inGame())) return;
+    const slot = _viewSlot();
+    if (!slot) return;
     const c = map.getCenter();
     const view = { lat: +c.lat.toFixed(5), lng: +c.lng.toFixed(5), zoom: map.getZoom() };
     const views = _readViews();
-    if (inGame()) views.game = { id: gameInfo.id, ...view };
-    else views.maker = view;
+    views[slot.key] = slot.id ? { id: slot.id, ...view } : view;
     try {
         localStorage.setItem(VIEW_KEY, JSON.stringify(views));
     } catch (_) {
@@ -152,8 +161,10 @@ function saveView() {
 
 // Returns true when a remembered view was applied.
 function restoreView() {
-    const views = _readViews();
-    const view = inGame() ? (views.game?.id === gameInfo.id ? views.game : null) : views.maker;
+    const slot = _viewSlot();
+    if (!slot) return false;
+    let view = _readViews()[slot.key];
+    if (slot.id && view?.id !== slot.id) view = null;
     if (!view || isNaN(view.lat) || isNaN(view.lng) || isNaN(view.zoom)) return false;
     map.setView([view.lat, view.lng], view.zoom, { animate: false });
     return true;

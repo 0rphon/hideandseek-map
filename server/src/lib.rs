@@ -181,6 +181,7 @@ fn router(state: Shared) -> Router {
         .route("/status", get(game::status))
         .route("/game", post(game::create))
         .route("/game/login", post(game::login))
+        .route("/game/map", get(game::get_map))
         .route("/game/state", get(game::get_state).put(game::put_state))
         .route("/game/reset", post(game::reset))
         .route("/presets", get(presets::list).post(presets::create))

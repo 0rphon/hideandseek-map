@@ -142,9 +142,10 @@ async function startGame(page, name, password, { map = null } = {}) {
     await ready(page);
 }
 
+// In the dialog a device without the game's password gets on its first visit
 async function joinGame(page, password) {
     await dialog(page).locator('input[name="password"]').fill(password);
-    await dialog(page).getByRole('button', { name: 'Join game' }).click();
+    await dialog(page).getByRole('button', { name: 'Join as seeker', exact: true }).click();
 }
 
 // ══ Map maker ═════════════════════════════════════════════════════════════════
@@ -1050,8 +1051,9 @@ test('anyone can reset the game by typing its name; the saved maps stay', async 
     await ready(c);
     await expect(c.locator('#gamePanel')).toContainText('No game is running');
     expect((await stack.api('status')).data.game).toBeNull();
-    // The stranger never saw the game map
-    expect((await state(c)).route).toEqual([]);
+    // The map of the game is gone with it
+    await expect(c.locator('#busRouteList .radius-item')).toHaveCount(0);
+    expect(await state(c)).toMatchObject({ city: '', route: [] });
 
     // The player is told and is back in the lobby
     await expect(dialog(a)).toContainText('The game was reset');
@@ -1086,38 +1088,261 @@ test('the server refuses a reset whose confirmation text is wrong', async ({ bro
     expect((await stack.api('status')).data.game.name).toBe('Exact Name');
 });
 
-test('the lobby shows nothing of a game until it is joined; leaving goes back to the lobby', async ({
+test('hiders see the map of the running game without the password, but none of its questions', async ({
     browser,
 }) => {
-    await createMap('Berlin', { route: ['U2'] });
+    const zone = 'c:52.50000,13.40000,3,Mitte';
+    await createMap('Berlin', { route: ['U2'], gz: [zone] });
+    await createMap('Anders', { route: ['U8'] });
     const a = await open(browser);
-    await startGame(a, 'Private', 'pw');
+    await startGame(a, 'Private', 'pw', { map: 'Berlin' });
+    // Questions are asked, a layer is switched on
+    await a.evaluate(() => {
+        radiusAddFromSpec('52.51234,13.41234,2');
+        layerSetWanted('hospitals', true);
+        updatePermalink();
+    });
+    await expect(a.locator('#gameSyncText')).toHaveText('saved');
+    await expect.poll(async () => (await stack.api('status')).data.game.version).toBe(2);
 
+    // A hider opens the page: asked once whether they are seeking – they are not
     const c = await open(browser, { wait: 'gate' });
-    await dialog(c).getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog(c)).toContainText('Hiding? You need no password');
+    await dialog(c).getByRole('button', { name: 'Just view the map' }).click();
     await ready(c);
     await expect(c.locator('#gamePanel')).toContainText('Game Private is running');
-    expect(await state(c)).toMatchObject({ city: '', route: [] });
-    await expect(c.locator('summary[data-i18n="sec_radius"]')).toBeHidden();
+    await expect(c.locator('#gamePanel')).toContainText('without the questions');
 
-    await c.getByRole('button', { name: 'Join …' }).click();
+    // The map is there: city, play area, line, stations …
+    await expect(lineEntry(c, 'U2')).toContainText('29 stations');
+    expect(await state(c)).toEqual({
+        v: 1,
+        city: 'Berlin',
+        layers: [],
+        bnd: [],
+        gz: [zone],
+        route: ['U2'],
+        r: [],
+        rq: [],
+        tent: [],
+    });
+    expect(await c.evaluate(() => gameZoneActive())).toBe(true);
+    // … to look at, not to change, and without the tools of the seekers
+    await expect(c.locator('summary[data-i18n="sec_busroutes"]')).toBeVisible();
+    await expect(c.locator('summary[data-i18n="sec_radius"]')).toBeHidden();
+    await expect(c.locator('#busRouteInput')).toBeHidden();
+    await openSection(c, 'sec_busroutes');
+    await expect(lineEntry(c, 'U2').locator('[data-act="remove"]')).toBeHidden();
+    await expect(c.locator('#radiusList .radius-item')).toHaveCount(0);
+    expect(await c.evaluate(() => ({ token: apiToken(), inGame: inGame() }))).toEqual({
+        token: null,
+        inGame: false,
+    });
+
+    // The server hands out nothing else without the password
+    expect((await stack.api('game/state')).status).toBe(401);
+    const shown = (await stack.api('game/map')).data;
+    expect(shown).toMatchObject({ name: 'Private', mapVersion: 1 });
+    expect(JSON.stringify(shown)).not.toContain('52.51234');
+    expect(JSON.stringify(shown)).not.toContain('hospitals');
+
+    // What a hider switches on stays on their device
+    await c.evaluate(() => layerSetWanted('museum', true));
+    await c.waitForTimeout(700);
+    expect((await stack.api('status')).data.game.version).toBe(2);
+
+    // A reload keeps the map and does not ask again
+    await reload(c);
+    await expect(lineEntry(c, 'U2')).toContainText('29 stations');
+    await expect(c.locator('.dlg')).toHaveCount(0);
+
+    // The seekers put the game on another map: the lobby follows
+    await a.getByRole('button', { name: 'Change map …' }).click();
+    await dialog(a).locator('select[name="map"]').selectOption({ label: 'Anders' });
+    await dialog(a).getByRole('button', { name: 'Use this map' }).click();
+    await expect(a.locator('#status')).toHaveText('The game now uses the map “Anders”');
+    await expect.poll(async () => (await stack.api('status')).data.game.mapVersion).toBe(2);
+    await c.evaluate(() => gameWatchStatus());
+    await expect(lineEntry(c, 'U8')).toContainText('3 stations');
+    await expect(lineEntry(c, 'U2')).toHaveCount(0);
+    expect(await state(c)).toMatchObject({ route: ['U8'], gz: [], r: [] });
+
+    // With the password the same device joins – and sees the questions
+    await c.getByRole('button', { name: 'Join as seeker …' }).click();
     await joinGame(c, 'pw');
     await ready(c);
     await expect(c.locator('#gameSyncText')).toHaveText('saved');
-    await expect(lineEntry(c, 'U2')).toContainText('29 stations');
+    await expect(c.locator('#radiusList .radius-item')).toHaveCount(1);
+    await expect(c.locator('summary[data-i18n="sec_radius"]')).toBeVisible();
+    expect((await state(c)).r).toEqual(['52.51234,13.41234,2']);
 
-    // Leave: back to the lobby on this device, without a password prompt
+    // Leave: back to the lobby and its map, without a password prompt
     await c.getByRole('button', { name: 'Leave' }).click();
     await expect(c.locator('#gamePanel')).toContainText('Game Private is running');
     await expect(c.locator('#status')).toHaveText('Left the game “Private” on this device');
     await expect(c.locator('.dlg')).toHaveCount(0);
-    await expect(c.locator('#busRouteList .radius-item')).toHaveCount(0);
+    await expect(c.locator('#radiusList .radius-item')).toHaveCount(0);
+    await expect(lineEntry(c, 'U8')).toContainText('3 stations');
     expect(await c.evaluate(() => apiToken())).toBeNull();
 
     // The game goes on for the others
     expect((await stack.api('status')).data.game.name).toBe('Private');
     await expect(a.locator('#gameSyncText')).toHaveText('saved');
-    await expect(lineEntry(a, 'U2')).toContainText('29 stations');
+    await expect(a.locator('#radiusList .radius-item')).toHaveCount(1);
+});
+
+test('removing a question asks first; an empty card and a removal from another device do not', async ({
+    browser,
+}) => {
+    await createMap('Berlin');
+    const a = await open(browser);
+    await startGame(a, 'Fragen', 'pw');
+    const b = await open(browser, { wait: 'gate' });
+    await joinGame(b, 'pw');
+    await ready(b);
+
+    const questions = {
+        r: ['52.50000,13.40000,2', '52.51000,13.41000,1'],
+        rq: ['52.52000,13.42000,1.5,y', '52.53000,13.43000,2,n'],
+        tent: ['museum,15,km,52.50000,13.40000,0'],
+    };
+    await a.evaluate((q) => applyState({ ...serialiseState(), ...q }), questions);
+    await ready(a);
+    await expect(a.locator('#gameSyncText')).toHaveText('saved');
+    await expect(b.locator('#radiusList .radius-item')).toHaveCount(2);
+    const remove = (page) => dialog(page).getByRole('button', { name: 'Remove', exact: true });
+    const cancel = (page) => dialog(page).getByRole('button', { name: 'Cancel' });
+
+    // ── A radius: ✕ asks, "Cancel" keeps it, "Remove" removes it for everyone
+    await openSection(a, 'sec_radius');
+    const firstRadius = a.locator('#radiusList .radius-item').first();
+    await firstRadius.locator('button.danger').click();
+    await expect(dialog(a)).toContainText('Remove the radius');
+    await expect(dialog(a)).toContainText('removed for everyone');
+    await cancel(a).click();
+    await expect(a.locator('#radiusList .radius-item')).toHaveCount(2);
+    expect((await state(a)).r).toEqual(questions.r);
+
+    await firstRadius.locator('button.danger').click();
+    await remove(a).click();
+    await expect(a.locator('#radiusList .radius-item')).toHaveCount(1);
+    // … and the other device just follows, without being asked anything
+    await expect(b.locator('#radiusList .radius-item')).toHaveCount(1);
+    await expect(b.locator('.dlg')).toHaveCount(0);
+    expect((await state(b)).r).toEqual([questions.r[1]]);
+
+    // ── "Remove all radii"
+    await a.getByRole('button', { name: 'Remove all radii' }).click();
+    await expect(dialog(a)).toContainText('Remove all 1 radii?');
+    await cancel(a).click();
+    await expect(a.locator('#radiusList .radius-item')).toHaveCount(1);
+
+    // ── Radius questions: a card without a centre holds nothing and just goes
+    await openSection(a, 'sec_rq');
+    await a.getByRole('button', { name: '+ Add question' }).click();
+    await expect(a.locator('#rqCards .tent-card')).toHaveCount(3);
+    await a.locator('#rqCards .tent-card').nth(2).locator('.tent-card-del').click();
+    await expect(a.locator('#rqCards .tent-card')).toHaveCount(2);
+    await expect(a.locator('.dlg')).toHaveCount(0);
+    // … an answered one asks
+    await a.locator('#rqCards .tent-card').first().locator('.tent-card-del').click();
+    await expect(dialog(a)).toContainText('Remove radius question 1?');
+    await cancel(a).click();
+    await expect(a.locator('#rqCards .tent-card')).toHaveCount(2);
+    await a.locator('#rqCards .tent-card').first().locator('.tent-card-del').click();
+    await remove(a).click();
+    await expect(a.locator('#rqCards .tent-card')).toHaveCount(1);
+    await expect(b.locator('#rqCards .tent-card')).toHaveCount(1);
+    expect((await state(b)).rq).toEqual([questions.rq[1]]);
+
+    await a
+        .locator('#rqCards')
+        .locator('..')
+        .getByRole('button', { name: /^Remove all/ })
+        .click();
+    await expect(dialog(a)).toContainText('Remove all 1 radius questions?');
+    await cancel(a).click();
+    await expect(a.locator('#rqCards .tent-card')).toHaveCount(1);
+
+    // ── Tentacles
+    await openSection(a, 'sec_questions');
+    await a.locator('#tentacleCards .tent-card-del').click();
+    await expect(dialog(a)).toContainText('Remove tentacle question 1?');
+    await cancel(a).click();
+    await expect(a.locator('#tentacleCards .tent-card')).toHaveCount(1);
+    await a.locator('#tentacleCards .tent-card-del').click();
+    await remove(a).click();
+    await expect(a.locator('#tentacleCards .tent-card')).toHaveCount(0);
+    await expect(b.locator('#tentacleCards .tent-card')).toHaveCount(0);
+
+    // Nothing was lost that was not confirmed
+    await expect(a.locator('#gameSyncText')).toHaveText('saved');
+    expect(await state(b)).toMatchObject({ r: [questions.r[1]], rq: [questions.rq[1]], tent: [] });
+});
+
+// ── Map controls ──────────────────────────────────────────────────────────────
+test('the map tools fold into one menu button; the map has no +/- buttons', async ({ browser }) => {
+    const page = await open(browser, { mode: 'maker' });
+    await chooseCity(page, 'Berlin');
+    await expect(page.locator('.leaflet-control-zoom')).toHaveCount(0);
+
+    const tools = ['locateFab', 'layerFab', 'boundaryFab', 'styleFab', 'printFab'];
+    const fab = page.locator('#mapMenuFab');
+    await expect(fab).toBeVisible();
+    await expect(fab).toHaveAttribute('aria-expanded', 'false');
+    for (const id of tools) await expect(page.locator('#' + id)).toBeHidden();
+
+    // Unfolded: every tool, with its name
+    await fab.click();
+    await expect(fab).toHaveAttribute('aria-expanded', 'true');
+    for (const id of tools) await expect(page.locator('#' + id)).toBeVisible();
+    await expect(page.locator('#styleFab')).toContainText('Choose map style');
+
+    // Choosing a tool folds the menu away and opens the tool
+    await page.click('#styleFab');
+    await expect(page.locator('#stylePopover')).toBeVisible();
+    await expect(page.locator('#styleFab')).toBeHidden();
+    await page.locator('#stylePopover button[data-tile="dark"]').click();
+    await expect(page.locator('#stylePopover')).toBeHidden();
+    expect(await page.evaluate(() => localStorage.getItem('hs.style'))).toBe('dark');
+
+    // The button opens the menu again; a click on the map or Escape folds it
+    await fab.click();
+    await expect(page.locator('#layerFab')).toBeVisible();
+    await page.locator('#map').click({ position: { x: 300, y: 300 } });
+    await expect(page.locator('#layerFab')).toBeHidden();
+    await fab.click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#layerFab')).toBeHidden();
+
+    // A layer that is switched on shows on the folded button and in the menu
+    await fab.click();
+    await page.click('#layerFab');
+    await expect(page.locator('#layerPanel')).toBeVisible();
+    await page.locator('#lyr-hospitals').check();
+    await expect(page.locator('#layerFab')).toHaveClass(/lp-active/);
+    const borderColor = () => fab.evaluate((el) => getComputedStyle(el).borderTopColor);
+    expect(await borderColor()).toBe('rgb(240, 136, 62)');
+    await page.locator('#map').click({ position: { x: 300, y: 300 } });
+    await expect(page.locator('#layerPanel')).toBeHidden();
+    await fab.click();
+    await expect(page.locator('#layerFabBadge')).toHaveText('1');
+    await fab.click();
+
+    // On a phone the corner holds this one button, and what it opens fits
+    await page.setViewportSize({ width: 390, height: 844 });
+    const inView = async (selector) => {
+        const box = await page.locator(selector).boundingBox();
+        return box.x >= 0 && box.y >= 0 && box.x + box.width <= 390 && box.y + box.height <= 844;
+    };
+    const corner = await fab.boundingBox();
+    expect(corner.x + corner.width).toBeGreaterThan(390 - 20);
+    expect(corner.width).toBeLessThanOrEqual(48);
+    await fab.click();
+    expect(await inView('#mapMenuItems')).toBe(true);
+    await page.click('#boundaryFab');
+    await expect(page.locator('#boundaryPopover')).toBeVisible();
+    expect(await inView('#boundaryPopover')).toBe(true);
 });
 
 // ── Everything in the map state survives a round trip ─────────────────────────
@@ -1171,8 +1396,13 @@ test('every kind of map content is restored: the setup from a saved map, questio
     expect(sorted(await state(page))).toEqual(sorted({ v: 1, ...setup, ...questions }));
     await expect(page.locator('#rqCards .tent-card')).toHaveCount(2);
 
-    // "Remove all questions" leaves the map alone
+    // "Remove all questions" asks first – and leaves the map alone
     await page.getByRole('button', { name: 'Remove all questions' }).click();
+    await expect(dialog(page)).toContainText('Remove all 5 questions and answers');
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+    expect(sorted(await state(page))).toEqual(sorted({ v: 1, ...setup, ...questions }));
+    await page.getByRole('button', { name: 'Remove all questions' }).click();
+    await dialog(page).getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(page.locator('#status')).toHaveText('All questions removed');
     expect(sorted(await state(page))).toEqual(sorted({ v: 1, ...setup, ...none }));
 

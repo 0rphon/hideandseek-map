@@ -15,9 +15,15 @@ let appMode = 'boot'; // 'boot' (starting up) | 'maker' | 'play'
 const MODE_KEY = 'hs.mode';
 
 // Playing = in play mode with a joined game (game.js). In play mode without
-// one there is only the lobby: join, start or reset.
+// one there is the lobby: the map of the running game to look at, and the
+// buttons to join, start or reset.
 function inGame() {
     return appMode === 'play' && gameInfo !== null;
+}
+
+// Looking at the map of the running game from the lobby, without having joined
+function viewingGameMap() {
+    return appMode === 'play' && gameInfo === null && lobbyMap !== null;
 }
 
 // Show what belongs to the current mode. Called on every mode or game change.
@@ -26,6 +32,7 @@ function applyModeUi() {
     body.toggle('mode-maker', appMode === 'maker');
     body.toggle('mode-play', appMode === 'play');
     body.toggle('in-game', inGame());
+    body.toggle('viewing', viewingGameMap());
     for (const mode of ['maker', 'play']) {
         const tab = document.getElementById(mode === 'maker' ? 'modeMaker' : 'modePlay');
         tab.classList.toggle('active', appMode === mode);

@@ -105,7 +105,7 @@ function addRadiusListEntry(id, desc, center, dotColor, outerCircle) {
             <div>${desc}</div>
             <div class="ri-lat">${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}</div>
         </div>
-        <button class="danger" onclick="removeRadius(${id})" title="Remove">✕</button>
+        <button class="danger" onclick="askRemoveRadius(${id})" title="Remove">✕</button>
     `;
     item.addEventListener('click', (e) => {
         if (e.target.tagName === 'BUTTON') return;
@@ -252,6 +252,18 @@ function removeRadius(id) {
 // ── Remove all radii ──────────────────────────────────────────────────────────
 function clearAllRadii() {
     Object.keys(radiusItems).forEach((id) => removeRadius(Number(id)));
+}
+
+// ── The remove buttons ask first (see confirmRemoval in ui.js) ────────────────
+async function askRemoveRadius(id) {
+    if (!radiusItems[id]) return;
+    const label = document.querySelector(`#ri-${id} .ri-info div`)?.textContent.trim() ?? '';
+    if (await confirmRemoval(tf('confirm_del_radius', label))) removeRadius(id);
+}
+
+async function askClearAllRadii() {
+    const count = Object.keys(radiusItems).length;
+    if (count && (await confirmRemoval(tf('confirm_del_radii', count)))) clearAllRadii();
 }
 
 // ── Saved-state interface (see state.js) ──────────────────────────────────────
