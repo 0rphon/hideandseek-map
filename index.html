@@ -3,75 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Jet Lag Hide &amp; Seek – Interactive Map Tool</title>
+    <title>Jet Lag Hide &amp; Seek – Map</title>
     <meta
       name="description"
-      content="Interactive map tool for Jet Lag: The Game – Hide &amp; Seek. Explore postal codes, train stations, hospitals, landmarks, stadiums and more for any city worldwide. Print-ready in A4 format."
+      content="Self-hosted map for Jet Lag: The Game – Hide &amp; Seek: build a map, then play one shared game on it."
     />
-    <meta
-      name="keywords"
-      content="Jet Lag Hide and Seek, Jet Lag The Game, interactive map, postal codes, game helper, board game tool, train stations, landmarks, stadiums, map tool, Nebula TV, JetLag"
-    />
-    <meta name="author" content="Carsten Niehaus" />
-    <link rel="canonical" href="https://cniehaus.github.io/hideandseek-map/" />
-    <link
-      rel="alternate"
-      hreflang="en"
-      href="https://cniehaus.github.io/hideandseek-map/?lang=en"
-    />
-    <link
-      rel="alternate"
-      hreflang="de"
-      href="https://cniehaus.github.io/hideandseek-map/?lang=de"
-    />
-    <link rel="alternate" hreflang="x-default" href="https://cniehaus.github.io/hideandseek-map/" />
-
-    <meta property="og:type" content="website" />
-    <meta property="og:title" content="Jet Lag Hide &amp; Seek – Interactive Map Tool" />
-    <meta
-      property="og:description"
-      content="Plan your Hide &amp; Seek game with interactive maps: postal codes, train stations, hospitals, landmarks and more – print-ready for any city worldwide."
-    />
-    <meta property="og:url" content="https://cniehaus.github.io/hideandseek-map/" />
-    <meta property="og:image" content="https://cniehaus.github.io/hideandseek-map/og-preview.png" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta
-      property="og:image:alt"
-      content="Jet Lag Hide &amp; Seek interactive map tool showing postal codes, train stations, and landmarks"
-    />
-    <meta property="og:site_name" content="Jet Lag Maps" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Jet Lag Hide &amp; Seek – Interactive Map Tool" />
-    <meta
-      name="twitter:description"
-      content="Plan your Hide &amp; Seek game with interactive maps: postal codes, train stations, hospitals, landmarks and more – print-ready for any city worldwide."
-    />
-    <meta
-      name="twitter:image"
-      content="https://cniehaus.github.io/hideandseek-map/og-preview.png"
-    />
-    <meta
-      name="twitter:image:alt"
-      content="Jet Lag Hide &amp; Seek interactive map tool showing postal codes, train stations, and landmarks"
-    />
-
-    <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "WebApplication",
-        "name": "Jet Lag Maps – Hide & Seek",
-        "description": "Interactive map tool for Jet Lag: The Game – Hide & Seek. Shows postal codes, train stations, hospitals, landmarks, stadiums and more for any city worldwide.",
-        "applicationCategory": "GameApplication",
-        "operatingSystem": "Any",
-        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-        "about": {
-          "@type": "Game",
-          "name": "Jet Lag: The Game – Hide & Seek",
-          "url": "https://store.nebula.tv/collections/jetlag/products/hideandseek"
-        }
-      }
-    </script>
 
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <link rel="stylesheet" href="style.css" />
@@ -85,10 +21,7 @@
     <script src="langs/de.js"></script>
     <script src="langs/en.js"></script>
     <script>
-      // Language: ?lang= in a shared link, else the choice remembered on this
-      // device, else the browser language.
-      const _urlLang = new URLSearchParams(location.search).get("lang");
-      if (_urlLang === "de" || _urlLang === "en") localStorage.setItem("hs.lang", _urlLang);
+      // Language: the choice remembered on this device, else the browser language.
       const _storedLang = localStorage.getItem("hs.lang");
       const _activeLang =
         _storedLang === "de" || _storedLang === "en"
@@ -156,56 +89,74 @@
             <button class="s-header-close" onclick="closeSidebar()" aria-label="close">✕</button>
           </div>
         </div>
-      </div>
-
-      <!-- Game + presets (only with the self-hosted server, see js/game.js) -->
-      <div class="section" id="gameSection" style="display: none">
-        <div class="section-title" data-i18n="sec_game">Game</div>
-        <div id="gamePanel"></div>
-        <div class="preset-box">
-          <div class="preset-label" data-i18n="presets_label">Preset maps</div>
-          <div class="row">
-            <select id="presetSelect" onfocus="presetRefresh()" style="flex: 1; min-width: 0">
-              <option value="">–</option>
-            </select>
-            <button onclick="presetLoad()" data-i18n="btn_preset_load">Load</button>
-            <button
-              class="danger"
-              onclick="presetDelete()"
-              data-i18n-title="btn_preset_delete"
-              title="Delete"
-            >
-              🗑
-            </button>
-          </div>
-          <button
-            class="ghost"
-            style="width: 100%"
-            onclick="presetSave()"
-            data-i18n="btn_preset_save"
-          >
-            💾 Save current map as preset…
+        <!-- The two modes (js/modes.js) -->
+        <div class="mode-tabs" role="tablist">
+          <button id="modeMaker" role="tab" onclick="setMode('maker')" data-i18n="mode_maker">
+            Map maker
+          </button>
+          <button id="modePlay" role="tab" onclick="setMode('play')" data-i18n="mode_play">
+            Play
           </button>
         </div>
       </div>
 
-      <!-- City -->
-      <div class="section">
-        <div class="section-title" data-i18n="sec_city">City</div>
+      <!-- Play: the one game on the server (js/game.js) -->
+      <div class="section play-only" id="gameSection">
+        <div class="section-title" data-i18n="sec_game">Game</div>
+        <div id="gamePanel"></div>
+      </div>
+
+      <!-- Map maker: the map being edited (js/maker.js) -->
+      <div class="section maker-only" id="makerSection">
+        <div class="section-title" data-i18n="sec_map">Map</div>
+        <div class="row">
+          <select
+            id="mapSelect"
+            onchange="makerPick(this.value)"
+            onfocus="mapsRefresh()"
+            style="flex: 1; min-width: 0"
+            data-i18n-title="map_select_title"
+            title="Saved maps"
+          >
+            <option value="">–</option>
+          </select>
+          <button
+            id="mapDeleteBtn"
+            class="danger"
+            onclick="makerDelete()"
+            data-i18n-title="btn_map_delete"
+            title="Delete"
+          >
+            🗑
+          </button>
+        </div>
         <div class="row">
           <input
             type="text"
-            id="cityInput"
-            value="Oldenburg"
-            placeholder="z.B. Oldenburg, Bremen …"
+            id="mapName"
+            maxlength="80"
+            data-i18n-placeholder="map_name_placeholder"
+            placeholder="Name of the map"
           />
+          <button id="mapSaveBtn" onclick="makerSave()" data-i18n="btn_map_save">Save</button>
+        </div>
+        <div id="mapStatus" class="map-status"></div>
+        <!-- Progress of fetching the game data of a saved map (js/prefetch.js) -->
+        <div id="prefetchBox"></div>
+      </div>
+
+      <!-- City -->
+      <div class="section maker-only">
+        <div class="section-title" data-i18n="sec_city">City</div>
+        <div class="row">
+          <input type="text" id="cityInput" value="" placeholder="z.B. Oldenburg, Bremen …" />
           <button onclick="searchCity()" data-i18n="btn_search">Search</button>
         </div>
         <div id="cityHint" style="font-size: 11px; color: #8b949e; margin-top: 2px"></div>
       </div>
 
       <!-- Game Zone -->
-      <div class="section">
+      <div class="section maker-only">
         <details class="layers-details">
           <summary class="section-title" data-i18n="sec_gamezone">Game Area</summary>
           <div style="font-size: 11px; color: #484f58; margin: 6px 0 8px" data-i18n="gz_hint">
@@ -258,13 +209,17 @@
       </div>
 
       <!-- Transit Routes (bus, tram, metro, train, ferry) -->
-      <div class="section">
+      <div class="section not-lobby">
         <details class="layers-details">
           <summary class="section-title" data-i18n="sec_busroutes">Transit Lines</summary>
-          <div style="font-size: 11px; color: #484f58; margin: 6px 0 8px" data-i18n="busroute_hint">
+          <div
+            class="maker-only"
+            style="font-size: 11px; color: #484f58; margin: 6px 0 8px"
+            data-i18n="busroute_hint"
+          >
             Enter line number (e.g. 305, T1, M1, F1)
           </div>
-          <div class="row">
+          <div class="row maker-only">
             <input
               type="text"
               id="busRouteInput"
@@ -274,7 +229,7 @@
             <button onclick="addBusRoute()" data-i18n="btn_add_route">Draw</button>
           </div>
           <!-- All rail lines of the city, one checkbox each (js/routepicker.js) -->
-          <div id="routeCatalog"></div>
+          <div id="routeCatalog" class="maker-only"></div>
           <label class="layer-row" for="routeStopsToggle" style="margin: 2px 0 4px">
             <input
               type="checkbox"
@@ -285,7 +240,7 @@
             <span class="layer-name" data-i18n="lbl_show_route_stops">Show stations</span>
           </label>
           <div id="busRouteList"></div>
-          <div style="margin-top: 8px">
+          <div class="maker-only" style="margin-top: 8px">
             <button
               class="ghost"
               style="width: 100%"
@@ -299,7 +254,7 @@
       </div>
 
       <!-- Radius Tool -->
-      <div class="section">
+      <div class="section game-only">
         <details class="layers-details">
           <summary class="section-title" data-i18n="sec_radius">Radius Tool</summary>
 
@@ -415,7 +370,7 @@
       </div>
 
       <!-- Radius Questions (yes/no) -->
-      <div class="section">
+      <div class="section game-only">
         <details class="layers-details">
           <summary class="section-title" data-i18n="sec_rq">Radius Questions (Yes/No)</summary>
           <div style="font-size: 11px; color: #484f58; margin: 6px 0 8px" data-i18n="rq_hint">
@@ -442,7 +397,7 @@
       </div>
 
       <!-- Admin Division Checker -->
-      <div class="section">
+      <div class="section game-only">
         <details class="layers-details">
           <summary class="section-title" data-i18n="sec_admin">Admin Division</summary>
           <div style="font-size: 11px; color: #484f58; margin: 6px 0 8px" data-i18n="admin_hint">
@@ -469,7 +424,7 @@
       </div>
 
       <!-- Same Nearest Checker -->
-      <div class="section">
+      <div class="section game-only">
         <details class="layers-details">
           <summary class="section-title" data-i18n="sec_nearest">Same Nearest</summary>
           <div style="font-size: 11px; color: #484f58; margin: 6px 0 8px" data-i18n="nearest_hint">
@@ -556,7 +511,7 @@
       </div>
 
       <!-- Station Name Length -->
-      <div class="section">
+      <div class="section game-only">
         <details class="layers-details">
           <summary class="section-title" data-i18n="sec_stationlen">Station Name Length</summary>
           <div
@@ -643,7 +598,7 @@
       </div>
 
       <!-- Questions / Tentacles -->
-      <div class="section">
+      <div class="section game-only">
         <details class="layers-details">
           <summary class="section-title" data-i18n="sec_questions">Tentacles</summary>
           <div id="tentacleCards"></div>
@@ -658,7 +613,7 @@
       </div>
 
       <!-- Nearest POI -->
-      <div class="section">
+      <div class="section game-only">
         <details class="layers-details">
           <summary class="section-title" data-i18n="sec_nearest_poi">Nearest POIs</summary>
           <div
@@ -688,7 +643,7 @@
       </div>
 
       <!-- Distance & Direction -->
-      <div class="section">
+      <div class="section not-lobby">
         <details class="layers-details">
           <summary class="section-title" data-i18n="sec_measure">Distance &amp; Direction</summary>
           <div style="font-size: 11px; color: #484f58; margin: 6px 0 8px" data-i18n="measure_hint">
@@ -714,10 +669,25 @@
         </details>
       </div>
 
-      <!-- Clear all -->
-      <div class="section">
-        <button class="danger" style="width: 100%" onclick="clearAll()" data-i18n="btn_clear_all">
-          Reset everything
+      <!-- Resets -->
+      <div class="section game-only">
+        <button
+          class="danger"
+          style="width: 100%"
+          onclick="clearQuestions()"
+          data-i18n="btn_clear_questions"
+        >
+          Remove all questions
+        </button>
+      </div>
+      <div class="section maker-only">
+        <button
+          class="danger"
+          style="width: 100%"
+          onclick="clearMapSetup()"
+          data-i18n="btn_clear_map"
+        >
+          Empty the map
         </button>
       </div>
 
@@ -868,17 +838,6 @@
       aria-label="Print / Save as PDF"
     >
       🖨
-    </button>
-
-    <!-- ════════ PERMALINK FAB ════════ -->
-    <button
-      id="permalinkFab"
-      onclick="copyPermalink()"
-      data-i18n-title="fab_permalink_title"
-      title="Copy link"
-      aria-label="Copy link"
-    >
-      🔗
     </button>
 
     <!-- ════════ LOCATE FAB ════════ -->
@@ -1273,7 +1232,7 @@
     <script src="js/config.js"></script>
     <!-- constants (colours, tile URLs, endpoints)   -->
     <script src="js/api.js"></script>
-    <!-- self-hosted server: apiFetch(), nominatimFetch() -->
+    <!-- the server: apiFetch(), nominatimFetch()      -->
     <script src="js/i18n.js"></script>
     <!-- t(), tf(), switchLang(), applyI18n()        -->
     <script src="js/map.js"></script>
@@ -1296,6 +1255,10 @@
     <!-- boundary + admin level layers           -->
     <script src="js/city.js"></script>
     <!-- searchCity(), units (km/mi)                 -->
+    <script src="js/zoneindex.js"></script>
+    <!-- point-in-play-area test, line splitting (pure) -->
+    <script src="js/poidata.js"></script>
+    <!-- POI data sets behind the "nearest" tools     -->
     <script src="js/gamezone.js"></script>
     <!-- allowed game area (mask + containment)      -->
     <script src="js/routestops.js"></script>
@@ -1331,14 +1294,20 @@
     <script src="js/statemerge.js"></script>
     <!-- map state shape, compare, merge (pure)      -->
     <script src="js/state.js"></script>
-    <!-- save / restore the map state, share link    -->
+    <!-- read / apply the map state                  -->
+    <script src="js/prefetch.js"></script>
+    <!-- fetch a saved map's game data in advance    -->
+    <script src="js/modes.js"></script>
+    <!-- map maker / play, start-up (bootApp)        -->
+    <script src="js/maker.js"></script>
+    <!-- map maker: saved maps, the draft            -->
     <script src="js/game.js"></script>
-    <!-- shared game, presets, start-up (bootApp)    -->
+    <!-- play: the shared game                       -->
     <script src="js/changelog.js"></script>
     <!-- changelog entries                           -->
 
     <script>
-      // Initialisation (js/game.js)
+      // Initialisation (js/modes.js)
       bootApp();
     </script>
   </body>

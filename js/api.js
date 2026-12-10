@@ -1,17 +1,12 @@
 'use strict';
 
-// ── Self-hosted server integration ────────────────────────────────────────────
-// When the page is served by the bundled server (see server/), /api/* provides
+// ── The server (see server/) ──────────────────────────────────────────────────
+// The page is served by the bundled server; /api/* provides
 //   – a disk cache in front of Overpass and Nominatim,
 //   – one shared, password-protected game whose map state lives on the server,
-//   – named preset maps.
-// On a plain static host (GitHub Pages, runserver.py) none of that exists:
-// serverAvailable stays false, the public APIs are called directly and the
-// map state is only kept in this browser's localStorage.
+//   – the saved maps a game is started from.
 const API_BASE = 'api';
 const TOKEN_KEY = 'hs.gameToken';
-
-let serverAvailable = false;
 
 function apiToken() {
     return localStorage.getItem(TOKEN_KEY);
@@ -59,29 +54,28 @@ async function apiFetch(path, { method = 'GET', body, timeoutMs = 0, keepalive =
     }
 }
 
-// Probe for the server. Returns its status object or null on a static host.
-async function apiDetect() {
+// The server's status: { ok, game: { id, name } | null, authed }.
+// Null when it cannot be reached.
+async function apiStatus() {
     try {
         const r = await apiFetch('status', { timeoutMs: 8000 });
-        if (r.ok && r.data?.ok === true) {
-            serverAvailable = true;
-            return r.data;
-        }
+        if (r.ok && r.data?.ok === true) return r.data;
     } catch (_) {
-        /* no server */
+        /* unreachable */
     }
-    serverAvailable = false;
     return null;
 }
 
-// ── Nominatim (through the server cache when available) ──────────────────────
+// ── Nominatim (through the server's cache) ────────────────────────────────────
 // endpoint: 'search' | 'reverse' | 'lookup'
-async function nominatimFetch(endpoint, params) {
+// lang: Nominatim localises names with it and the server caches per language.
+//       Sent explicitly (the app language, not the browser's list of preferred
+//       languages) so that all devices of a game share one cache entry.
+async function nominatimFetch(endpoint, params, lang = _activeLang) {
     const qs = new URLSearchParams(params).toString();
-    const url = serverAvailable
-        ? `${API_BASE}/nominatim/${endpoint}?${qs}`
-        : `https://nominatim.openstreetmap.org/${endpoint}?${qs}`;
-    const res = await fetch(url);
+    const res = await fetch(`${API_BASE}/nominatim/${endpoint}?${qs}`, {
+        headers: { 'Accept-Language': lang },
+    });
     if (!res.ok) {
         let msg = `Nominatim: HTTP ${res.status}`;
         try {

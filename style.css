@@ -531,7 +531,6 @@ button.meas-active:hover {
 #printFab,
 #styleFab,
 #boundaryFab,
-#permalinkFab,
 #layerFab,
 #locateFab {
     position: fixed;
@@ -561,19 +560,15 @@ button.meas-active:hover {
 #boundaryFab {
     bottom: 138px;
 }
-#permalinkFab {
+#layerFab {
     bottom: 192px;
 }
-#layerFab {
-    bottom: 246px;
-}
 #locateFab {
-    bottom: 300px;
+    bottom: 246px;
 }
 #printFab:hover,
 #styleFab:hover,
 #boundaryFab:hover,
-#permalinkFab:hover,
 #layerFab:hover,
 #locateFab:hover {
     background: #21262d;
@@ -1391,7 +1386,117 @@ button.meas-active:hover {
     color: #f85149;
 }
 
-/* ── Game panel + presets (self-hosted server) ─────────────────────────────── */
+/* ── Modes: map maker / play (js/modes.js sets the body classes) ───────────── */
+/* maker-only: map maker · play-only: play · game-only: a joined game ·
+   not-lobby: everywhere but play mode without a joined game */
+body:not(.mode-maker) .maker-only,
+body:not(.mode-play) .play-only,
+body:not(.in-game) .game-only,
+body.mode-play:not(.in-game) .not-lobby {
+    display: none !important;
+}
+/* While the app starts neither mode is set: show nothing mode-specific */
+body:not(.mode-maker):not(.mode-play) .not-lobby {
+    display: none !important;
+}
+/* The map of a running game is changed in the map maker, not here */
+body:not(.mode-maker) #busRouteList [data-act='remove'] {
+    display: none;
+}
+
+.mode-tabs {
+    display: flex;
+    gap: 0;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+    overflow: hidden;
+}
+.mode-tabs button {
+    flex: 1;
+    border: none;
+    border-radius: 0;
+    background: #161b22;
+    color: #8b949e;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 7px 8px;
+}
+.mode-tabs button + button {
+    border-left: 1px solid #30363d;
+}
+.mode-tabs button:hover {
+    color: #c9d1d9;
+    background: #21262d;
+}
+.mode-tabs button.active {
+    background: #f0883e;
+    color: #0d1117;
+}
+
+/* ── Map maker panel ───────────────────────────────────────────────────────── */
+.map-status {
+    font-size: 11px;
+    color: #6e7681;
+    margin-top: 2px;
+}
+.map-status.saved {
+    color: #3fb950;
+}
+.map-status.dirty {
+    color: #d29922;
+}
+#mapDeleteBtn:disabled,
+#mapSaveBtn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+/* Progress of fetching a saved map's game data (js/prefetch.js) */
+.pf {
+    margin-top: 8px;
+    font-size: 11px;
+    line-height: 1.4;
+}
+.pf-running {
+    color: #c9d1d9;
+}
+.pf-bar {
+    height: 4px;
+    margin-top: 4px;
+    border-radius: 2px;
+    background: #21262d;
+    overflow: hidden;
+}
+.pf-bar span {
+    display: block;
+    height: 100%;
+    background: #f0883e;
+    transition: width 0.4s;
+}
+.pf-ready {
+    color: #3fb950;
+}
+.pf-failed {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #f85149;
+}
+.pf-failed span {
+    flex: 1;
+}
+.pf-failed button {
+    font-size: 11px;
+    padding: 2px 8px;
+}
+.pf-note {
+    margin-top: 6px;
+    font-size: 11px;
+    line-height: 1.4;
+    color: #d29922;
+}
+
+/* ── Game panel ────────────────────────────────────────────────────────────── */
 .game-status {
     display: flex;
     align-items: center;
@@ -1439,17 +1544,6 @@ button.game-danger:hover {
     background: rgba(248, 81, 73, 0.1);
     color: #f85149;
 }
-.preset-box {
-    margin-top: 6px;
-    padding-top: 8px;
-    border-top: 1px dashed #21262d;
-}
-.preset-label {
-    font-size: 11px;
-    color: #8b949e;
-    margin-bottom: 5px;
-}
-
 /* A transit line / game area whose data could not be loaded (retry with ↻) */
 .radius-item.route-failed .ri-info {
     color: #f85149;

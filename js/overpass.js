@@ -1,21 +1,9 @@
 'use strict';
 
 // ── Overpass API query ────────────────────────────────────────────────────────
-// With the self-hosted server the query goes through its disk cache, which
-// also does the retrying and endpoint fallback. Without it, the public
-// endpoints from OVERPASS_ENDPOINTS are tried in order from the browser.
+// Every query goes through the server's disk cache, which also does the
+// retrying and the fallback between public Overpass servers.
 async function overpassFetch(query) {
-    return serverAvailable ? overpassViaServer(query) : overpassDirect(query);
-}
-
-// At most this many Overpass requests wait on the server at a time. A browser
-// opens six HTTP/1.1 connections per host; a batch of lines that are not in
-// the cache yet must leave some for the game's own requests (sync, saving).
-const OVERPASS_SERVER_PARALLEL = 4;
-let _overpassRunning = 0;
-const _overpassWaiting = [];
-
-async function overpassViaServer(query) {
     if (_overpassRunning < OVERPASS_SERVER_PARALLEL) _overpassRunning++;
     else await new Promise((go) => _overpassWaiting.push(go));
     try {
@@ -27,6 +15,13 @@ async function overpassViaServer(query) {
         else _overpassRunning--;
     }
 }
+
+// At most this many Overpass requests wait on the server at a time. A browser
+// opens six HTTP/1.1 connections per host; a batch of lines that are not in
+// the cache yet must leave some for the game's own requests (sync, saving).
+const OVERPASS_SERVER_PARALLEL = 4;
+let _overpassRunning = 0;
+const _overpassWaiting = [];
 
 // The server answers 202 while a slow upstream fetch is still running (so no
 // single request outlives a reverse proxy's time limit); re-sending the same
@@ -60,28 +55,4 @@ async function overpassAskServer(query) {
         }
         throw new Error(msg);
     }
-}
-
-// Tries all endpoints from OVERPASS_ENDPOINTS in order.
-// Throws an error if all endpoints fail.
-async function overpassDirect(query) {
-    const body = 'data=' + encodeURIComponent(query);
-    const errors = [];
-
-    for (const endpoint of OVERPASS_ENDPOINTS) {
-        try {
-            const res = await fetch(endpoint, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body,
-            });
-            if (res.status === 429) throw new Error('Too many requests – please wait a moment');
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            return await res.json();
-        } catch (e) {
-            errors.push(`${endpoint}: ${e.message}`);
-        }
-    }
-
-    throw new Error('All Overpass servers failed:\n' + errors.join('\n'));
 }

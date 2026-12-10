@@ -127,8 +127,15 @@ async function _tentFetchPOIs(id, { quiet = false } = {}) {
     setStatus(tf('tent_status_loading', t(TENT_TYPES[q.poiType].label)), 'loading');
 
     try {
-        const data = await overpassFetch(query);
-        const raw = (data.elements ?? [])
+        // From the city's POI data set of this kind if it covers the circle
+        // (poidata.js), otherwise from Overpass around the centre point
+        const td = TENT_TYPES[q.poiType];
+        const wanted = { node: !!td.nodeQ, way: !!td.wayQ, relation: !!td.relQ };
+        const fromSets = await poiAreaAround([`[${td.nodeQ}]`], q.centerLat, q.centerLng, radiusKm);
+        const elements = fromSets
+            ? fromSets.filter((el) => wanted[el.type])
+            : ((await overpassFetch(query)).elements ?? []);
+        const raw = elements
             .map((el) => {
                 const c = getElementCenter(el);
                 if (!c) return null;

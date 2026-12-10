@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://cniehaus.github.io/hideandseek-map/sitemap.xml

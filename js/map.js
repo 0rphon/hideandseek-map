@@ -3,7 +3,7 @@
 // ── Map initialisation ────────────────────────────────────────────────────────
 const map = L.map('map', {
     zoomControl: true,
-}).setView([53.1435, 8.2146], 13);
+}).setView([50, 10], 5);
 
 // ── Active tile layer ─────────────────────────────────────────────────────────
 let currentTileLayer = L.tileLayer(TILE_LAYERS.osm.url, {

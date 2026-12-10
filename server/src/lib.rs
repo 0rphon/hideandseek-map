@@ -194,6 +194,7 @@ fn router(state: Shared) -> Router {
             "/overpass",
             post(overpass::handle).layer(DefaultBodyLimit::max(overpass::MAX_QUERY_BODY)),
         )
+        .route("/overpass/prefetch", post(overpass::prefetch))
         .route("/nominatim/{endpoint}", get(nominatim::handle))
         .fallback(api_not_found)
         .method_not_allowed_fallback(api_method_not_allowed)

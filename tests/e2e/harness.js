@@ -93,6 +93,38 @@ const RAIL_CATALOG = {
 const isCatalogQuery = (query) =>
     /^rel\["type"="route"\]/m.test(query) && /out tags;\s*$/.test(query);
 
+// POIs for the layers and the "nearest" tools, by the tag filter that asks for
+// them. Hospital A is next to the synthetic line's first stop, B far south.
+const poi = (id, lat, lon, tags) => ({ type: 'node', id, lat, lon, tags });
+const POIS = [
+    [
+        '"amenity"="hospital"',
+        poi(5001, 52.501, 13.401, { amenity: 'hospital', name: 'Klinik Nord' }),
+    ],
+    ['"amenity"="hospital"', poi(5002, 52.4, 13.5, { amenity: 'hospital', name: 'Klinik Süd' })],
+    ['"tourism"="museum"', poi(5003, 52.52, 13.39, { tourism: 'museum', name: 'Altes Museum' })],
+    ['"amenity"="cinema"', poi(5004, 52.51, 13.45, { amenity: 'cinema', name: 'Kino Ost' })],
+    [
+        '"railway"~"^(station|halt|tram_stop)$"',
+        poi(5005, 52.5251, 13.3694, { railway: 'station', name: 'Hauptbahnhof' }),
+    ],
+    // the station types of the name-length question (js/stationlength.js)
+    [
+        '["railway"~"^(station|halt)$"]["station"!="subway"]',
+        poi(5005, 52.5251, 13.3694, { railway: 'station', name: 'Hauptbahnhof' }),
+    ],
+    ['["railway"="tram_stop"]', poi(5006, 52.53, 13.4, { railway: 'tram_stop', name: 'Ostkreuz' })],
+];
+// A query for POIs: per bounding box (layers, the data sets of js/poidata.js)
+// or around a point (what the tools fall back to without a data set)
+const isPoiQuery = (query) => /out center( bb)? tags;\s*$/.test(query) && !/"ref"=/.test(query);
+const poiAnswer = (query) => ({
+    elements: POIS.filter(([filter]) => query.includes(filter)).map(([, element]) => element),
+});
+
+// Japan, for "a city far too big to fetch whole": [south, north, west, east]
+const JAPAN_BBOX = ['20.2145811', '45.7112046', '122.7141754', '154.2055410'];
+
 function readBody(req) {
     return new Promise((resolve) => {
         const chunks = [];
@@ -118,13 +150,18 @@ function freePort() {
 }
 
 // ── Mock Overpass + Nominatim ─────────────────────────────────────────────────
-// calls.overpass: every query received; calls.nominatim: every path?query.
+// calls.overpass: every query received; calls.nominatim: every path?query,
+//   calls.languages: the Accept-Language of each Nominatim request.
 // failRefs: line refs for which Overpass answers 502.
+// failTimes: line ref → how many more requests for it are answered 502.
 // flags.failCatalog: answer the "all rail lines" query with 502.
+// flags.failPois: answer every POI query with 502.
+// flags.delayMs: every Overpass answer takes this long.
 async function startMockUpstream() {
-    const calls = { overpass: [], nominatim: [] };
+    const calls = { overpass: [], nominatim: [], languages: [] };
     const failRefs = new Set();
-    const flags = { failCatalog: false };
+    const failTimes = new Map();
+    const flags = { failCatalog: false, failPois: false, delayMs: 0 };
 
     const server = http.createServer(async (req, res) => {
         const url = new URL(req.url, 'http://mock');
@@ -136,12 +173,21 @@ async function startMockUpstream() {
         if (url.pathname === '/api/interpreter') {
             const query = new URLSearchParams(await readBody(req)).get('data') ?? '';
             calls.overpass.push(query);
+            if (flags.delayMs) await new Promise((r) => setTimeout(r, flags.delayMs));
             if (isCatalogQuery(query)) {
                 if (flags.failCatalog) return json(502, { error: 'bad gateway' });
                 return json(200, RAIL_CATALOG);
             }
+            if (isPoiQuery(query)) {
+                if (flags.failPois) return json(502, { error: 'bad gateway' });
+                return json(200, poiAnswer(query));
+            }
             const ref = /\["ref"="([^"]+)"\]/.exec(query)?.[1];
             if (ref && failRefs.has(ref)) return json(502, { error: 'bad gateway' });
+            if (ref && failTimes.get(ref) > 0) {
+                failTimes.set(ref, failTimes.get(ref) - 1);
+                return json(502, { error: 'bad gateway' });
+            }
             if (ref === 'U2') return json(200, U2_FIXTURE);
             if (ref === 'NOPE') return json(200, { elements: [] });
             if (ref) return json(200, syntheticRoute(ref));
@@ -150,6 +196,7 @@ async function startMockUpstream() {
 
         if (['/search', '/lookup', '/reverse'].includes(url.pathname)) {
             calls.nominatim.push(url.pathname + url.search);
+            calls.languages.push(req.headers['accept-language'] ?? '');
             const q = url.searchParams.get('q') ?? 'Berlin';
             const hit = {
                 place_id: 1,
@@ -161,7 +208,7 @@ async function startMockUpstream() {
                 type: 'administrative',
                 addresstype: 'city',
                 display_name: `${q}, Deutschland`,
-                boundingbox: BERLIN_BBOX,
+                boundingbox: q === 'Japan' ? JAPAN_BBOX : BERLIN_BBOX,
                 address: { city: q, state: q, country: 'Deutschland' },
             };
             if (url.searchParams.get('polygon_geojson') === '1') hit.geojson = BERLIN_POLYGON;
@@ -176,9 +223,11 @@ async function startMockUpstream() {
         port,
         calls,
         failRefs,
+        failTimes,
         flags,
         routeCalls: (ref) => calls.overpass.filter((q) => q.includes(`["ref"="${ref}"]`)).length,
         catalogCalls: () => calls.overpass.filter(isCatalogQuery),
+        poiCalls: () => calls.overpass.filter(isPoiQuery),
         close: () => new Promise((resolve) => server.close(resolve)),
     };
 }
@@ -186,7 +235,7 @@ async function startMockUpstream() {
 // The files the Docker image ships as /public, linked into one directory. The
 // server refuses a DATA_DIR inside STATIC_DIR, so the repository root (which
 // holds tests/.tmp) cannot be the static directory.
-const SITE_FILES = ['index.html', 'style.css', 'og-preview.png', 'js', 'langs'];
+const SITE_FILES = ['index.html', 'style.css', 'js', 'langs'];
 
 function stageSite() {
     const siteDir = path.join(TMP, 'site');
@@ -265,28 +314,6 @@ async function startStack() {
     };
 }
 
-// ── Plain static host without /api (GitHub Pages, runserver.py) ───────────────
-async function startStaticHost() {
-    const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
-    const server = http.createServer((req, res) => {
-        const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-        const file = path.join(ROOT, rel === '/' ? 'index.html' : rel);
-        if (!file.startsWith(ROOT) || rel.startsWith('/api/') || !fs.existsSync(file)) {
-            res.writeHead(404, { 'Content-Type': 'text/html' });
-            return res.end('<h1>404</h1>');
-        }
-        res.writeHead(200, {
-            'Content-Type': types[path.extname(file)] ?? 'application/octet-stream',
-        });
-        res.end(fs.readFileSync(file));
-    });
-    const port = await listen(server);
-    return {
-        url: `http://127.0.0.1:${port}`,
-        close: () => new Promise((resolve) => server.close(resolve)),
-    };
-}
-
 // ── Browser side ──────────────────────────────────────────────────────────────
 const PNG_1X1 = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
@@ -317,13 +344,10 @@ const CDN_FILES = [
 
 // A fresh browser profile ("device") with English UI. Everything that is not
 // the app itself is answered locally; unexpected hosts are recorded + blocked.
-// directOverpass: answer the public Overpass/Nominatim hosts from the browser
-// (static-host mode, where the page calls them directly).
-async function newDevice(browser, baseUrl, { directOverpass = false } = {}) {
+async function newDevice(browser, baseUrl) {
     const context = await browser.newContext();
     const blocked = [];
     const errors = [];
-    const direct = { overpass: 0, nominatim: 0, catalog: 0 };
 
     await context.addInitScript(() => localStorage.setItem('hs.lang', 'en'));
     await context.route(
@@ -341,40 +365,6 @@ async function newDevice(browser, baseUrl, { directOverpass = false } = {}) {
             if (/\.(png|jpg)(\?|$)/.test(href) || /tile|basemaps|arcgisonline/.test(href)) {
                 return route.fulfill({ contentType: 'image/png', body: PNG_1X1 });
             }
-            if (directOverpass && /overpass-api\.de\/api\/interpreter/.test(href)) {
-                direct.overpass++;
-                const query =
-                    new URLSearchParams(route.request().postData() ?? '').get('data') ?? '';
-                if (isCatalogQuery(query)) {
-                    direct.catalog++;
-                    return route.fulfill({
-                        contentType: 'application/json',
-                        body: JSON.stringify(RAIL_CATALOG),
-                    });
-                }
-                const isU2 = query.includes('["ref"="U2"]');
-                return route.fulfill({
-                    contentType: 'application/json',
-                    body: isU2 ? U2_FIXTURE : JSON.stringify({ elements: [] }),
-                });
-            }
-            if (directOverpass && /nominatim\.openstreetmap\.org\/search/.test(href)) {
-                direct.nominatim++;
-                return route.fulfill({
-                    contentType: 'application/json',
-                    body: JSON.stringify([
-                        {
-                            osm_type: 'relation',
-                            osm_id: 62422,
-                            lat: '52.51',
-                            lon: '13.39',
-                            addresstype: 'city',
-                            display_name: 'Berlin, Deutschland',
-                            boundingbox: BERLIN_BBOX,
-                        },
-                    ]),
-                });
-            }
             blocked.push(href);
             return route.abort();
         },
@@ -387,7 +377,7 @@ async function newDevice(browser, baseUrl, { directOverpass = false } = {}) {
             errors.push(m.text());
         }
     });
-    return { context, page, blocked, errors, direct };
+    return { context, page, blocked, errors };
 }
 
-module.exports = { startStack, startStaticHost, newDevice, ROOT };
+module.exports = { startStack, newDevice, ROOT };

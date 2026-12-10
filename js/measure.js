@@ -286,6 +286,7 @@ map.on('click', (e) => {
         return;
     }
 
-    // No measurement mode active → set radius centre point
-    setClickedPoint(e.latlng);
+    // No measurement mode active → set radius centre point (a question tool:
+    // only while a game is being played)
+    if (inGame()) setClickedPoint(e.latlng);
 });

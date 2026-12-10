@@ -17,6 +17,16 @@ const SL_TYPE_FILTERS = {
     busstop: '["highway"="bus_stop"]',
 };
 
+// One query per type, so each can be prefetched and cached on its own.
+// Only named elements – a station without a name cannot be measured.
+function slTypeQuery(key, bb) {
+    return `[out:json][timeout:60];
+(
+  node(${bbStr(bb)})${SL_TYPE_FILTERS[key]}["name"];
+);
+out center bb tags;`;
+}
+
 let slAnswerYes = true;
 let slMarkers = [];
 
@@ -91,13 +101,12 @@ async function runStationLengthCheck() {
     setStatus(t('sl_loading'), 'loading');
 
     try {
-        // Only named elements – a station without a name cannot be measured.
         const bb = currentCity.bbox;
-        const lines = types.map((key) => `node(${bbStr(bb)})${SL_TYPE_FILTERS[key]}["name"];`);
-        const data = await overpassFetch(
-            `[out:json][timeout:60];\n(\n  ${lines.join('\n  ')}\n);\nout center bb tags;`,
-        );
-        let elements = data.elements ?? [];
+        const sets = await Promise.all(types.map((key) => overpassFetch(slTypeQuery(key, bb))));
+        const seen = new Set();
+        let elements = sets
+            .flatMap((data) => data.elements ?? [])
+            .filter((el) => !seen.has(el.id) && seen.add(el.id));
 
         // Bus stops usually exist once per direction – collapse them like the
         // bus-stop POI layer does, without touching the other station types.

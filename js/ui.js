@@ -56,29 +56,44 @@ function initColorMode() {
     });
 }
 
-// ── Global reset: clear every tool, drawn layer and marker ────────────────────
-// Keeps preferences (language, units, map style, colour mode) and the city.
-function clearAll() {
+// ── Resets ────────────────────────────────────────────────────────────────────
+// Things on the map that are not part of the saved state: measurements,
+// checker results, the marker of the last click. Also used when the mode
+// changes, so nothing of one mode is left lying around in the other.
+function clearScratch() {
     clearMeasure();
     clearAdminCheck();
     clearNearestChecker();
     clearStationLength();
-    clearGameZone();
     clearNearestPOI();
-    clearAllTentacles();
-    clearAllBusRoutes();
-    clearAllRadii();
-    clearAllRadiusQuestions();
-    clearAllLayers();
-    clearAllBoundaryLayers();
+    gzCancelDraw();
     if (clickMarker) {
         map.removeLayer(clickMarker);
         clickMarker = null;
     }
     clickedPoint = null;
     document.getElementById('clickCoords').textContent = t('coord_hint');
+}
+
+// Play: remove every question and answer – the map itself stays.
+function clearQuestions() {
+    clearScratch();
+    clearAllTentacles();
+    clearAllRadii();
+    clearAllRadiusQuestions();
     updatePermalink();
-    setStatus(t('status_all_cleared'), 'ok');
+    setStatus(t('status_questions_cleared'), 'ok');
+}
+
+// Map maker: empty the map (play area, lines, layers) – the city stays.
+function clearMapSetup() {
+    clearScratch();
+    clearGameZone();
+    clearAllBusRoutes();
+    clearAllLayers();
+    clearAllBoundaryLayers();
+    updatePermalink();
+    setStatus(t('status_map_cleared'), 'ok');
 }
 
 // ── Map style popover ─────────────────────────────────────────────────────────

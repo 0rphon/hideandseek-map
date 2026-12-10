@@ -40,7 +40,21 @@ function setUnits(u) {
     localStorage.setItem('hs.units', u);
 }
 
+// ── No city: an empty map in the map maker, or no game joined ────────────────
+function clearCity() {
+    currentCity = null;
+    cityQuery = '';
+    document.getElementById('cityInput').value = '';
+    document.getElementById('cityHint').textContent = '';
+    routeCatalogCityChanged();
+}
+
 // ── City search via Nominatim ─────────────────────────────────────────────────
+// The lookup behind a city name – also what prefetch.js asks for in advance
+function citySearchParams(name) {
+    return { q: name, format: 'json', limit: 5, addressdetails: 1 };
+}
+
 // fit: zoom the map to the city (off when a saved view is being restored)
 async function searchCity({ fit = true } = {}) {
     const name = document.getElementById('cityInput').value.trim();
@@ -49,12 +63,7 @@ async function searchCity({ fit = true } = {}) {
     setStatus(t('status_searching'), 'loading');
 
     try {
-        const data = await nominatimFetch('search', {
-            q: name,
-            format: 'json',
-            limit: 5,
-            addressdetails: 1,
-        });
+        const data = await nominatimFetch('search', citySearchParams(name));
 
         if (!Array.isArray(data) || data.length === 0) {
             setStatus(t('status_not_found'), 'error');

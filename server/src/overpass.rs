@@ -7,6 +7,11 @@
 //!
 //! A cached result past its TTL is answered at once (`X-Cache: STALE`) and
 //! renewed by such a flight in the background.
+//!
+//! `POST /api/overpass/prefetch` takes a list of queries and only makes sure
+//! their results are (or get) cached: it starts the flights and reports, per
+//! query, whether the result is there yet. Nothing is sent to the client, and
+//! the flights carry on when the client goes away.
 
 use std::{
     collections::HashMap,
@@ -35,7 +40,7 @@ use crate::{
     cache::{
         bytes_response, file_response, CacheMeta, DiskCache, Freshness, Renewals, HIT, MISS, STALE,
     },
-    error::ApiError,
+    error::{ApiError, ApiJson},
     upstream::{describe, host_of, read_capped},
     util::{logln, now_secs, one_line, sha256_hex},
     Shared,
@@ -51,6 +56,8 @@ const MAX_FLIGHTS: usize = 256;
 /// polling through 202s learns about it instead of triggering a new fetch.
 const FAILURE_LINGER: Duration = Duration::from_secs(10);
 const PENDING_RETRY_AFTER_SECS: u32 = 2;
+/// Most queries one prefetch request may list.
+const MAX_PREFETCH_QUERIES: usize = 256;
 
 pub(crate) struct OverpassConfig {
     pub endpoints: Vec<String>,
@@ -103,6 +110,38 @@ pub(crate) async fn handle(
         Ok(response) => response,
         Err(error) => error.into_response(),
     }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PrefetchRequest {
+    queries: Vec<String>,
+}
+
+/// `POST /api/overpass/prefetch`
+pub(crate) async fn prefetch(
+    State(app): State<Shared>,
+    ApiJson(request): ApiJson<PrefetchRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if request.queries.len() > MAX_PREFETCH_QUERIES {
+        return Err(ApiError::bad_request(format!(
+            "At most {MAX_PREFETCH_QUERIES} queries can be prefetched per request."
+        )));
+    }
+    let queries: Vec<&str> = request.queries.iter().map(|query| query.trim()).collect();
+    if queries
+        .iter()
+        .any(|query| query.is_empty() || query.len() > MAX_QUERY_BODY)
+    {
+        return Err(ApiError::bad_request(format!(
+            "Every query must be a non-empty string of at most {MAX_QUERY_BODY} bytes."
+        )));
+    }
+
+    let mut results = Vec::with_capacity(queries.len());
+    for query in queries {
+        results.push(app.overpass.ensure(query).await);
+    }
+    Ok(Json(json!({ "results": results })))
 }
 
 enum Waited {
@@ -214,6 +253,35 @@ impl Overpass {
                 }
                 Err(upstream_error(errors.clone()))
             }
+        }
+    }
+
+    /// Where the result for `query` stands, starting a flight if it is neither
+    /// cached nor on its way: `cached`, `pending` or `failed` (with `error`).
+    /// A failure is reported once; asking again starts the next attempt.
+    async fn ensure(&self, query: &str) -> serde_json::Value {
+        let cached = || json!({ "status": "cached" });
+        let pending = || json!({ "status": "pending" });
+        let key = sha256_hex(query.as_bytes());
+
+        match self.0.cache.lookup(&key).await {
+            Some((Freshness::Fresh, _)) => return cached(),
+            Some((Freshness::Aged, _)) => {
+                self.renew_in_background(&key, query.to_owned());
+                return cached();
+            }
+            Some((Freshness::Stale, _)) | None => {}
+        }
+
+        // A full flight table only means "ask again": the caller polls anyway.
+        let Ok(result) = self.join_or_start(&key, query.to_owned(), false, true) else {
+            return pending();
+        };
+        let outcome = result.borrow().clone();
+        match outcome.as_deref() {
+            None => pending(),
+            Some(Outcome::Fetched(_) | Outcome::Cached) => cached(),
+            Some(Outcome::Failed(errors)) => json!({ "status": "failed", "error": errors }),
         }
     }
 

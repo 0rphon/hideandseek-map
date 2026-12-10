@@ -23,30 +23,39 @@ let gzItems = {};
 let gzCounter = 0;
 let gzMaskLayer = null;
 let gzOsmKeys = new Set();
+// Fast point test over all allowed areas (zoneindex.js), rebuilt on every change
+let gzIndex = buildZoneIndex([]);
 
 function gzReadyItems() {
     return Object.values(gzItems).filter((i) => i.feature);
 }
 
 function gameZoneActive() {
-    return gzReadyItems().length > 0;
+    return !gzIndex.empty;
 }
 
 // True when the point is inside any allowed area – or when no zone is set,
 // so tools behave as before until the player defines one.
 function gameZoneContains(lat, lng) {
-    if (!gameZoneActive()) return true;
-    const pt = turf.point([lng, lat]);
-    return gzReadyItems().some((item) => turf.booleanPointInPolygon(pt, item.feature));
+    return gzIndex.empty || gzIndex.contains(lat, lng);
+}
+
+// ── The set of allowed areas changed ──────────────────────────────────────────
+// Every path that adds, fills in or removes an area ends here.
+function gzRedrawMask() {
+    const features = gzReadyItems().map((i) => i.feature);
+    gzIndex = buildZoneIndex(features);
+    gzDrawMask(features);
+    // Transit lines are grey outside the play area (busroutes.js)
+    busRoutesZoneChanged();
 }
 
 // ── Mask: one world-sized polygon with every allowed area cut out ─────────────
-function gzRedrawMask() {
+function gzDrawMask(features) {
     if (gzMaskLayer) {
         map.removeLayer(gzMaskLayer);
         gzMaskLayer = null;
     }
-    const features = gzReadyItems().map((i) => i.feature);
     if (features.length === 0) return;
 
     // Merge overlapping areas first: under the even-odd fill rule two
@@ -218,16 +227,17 @@ function gzAddDrawn(points) {
 // ── OSM boundary by id (restoring a saved map) ────────────────────────────────
 // The entry already exists as a placeholder and is filled in when Nominatim
 // answers, so the saved state is complete even while (or if) the lookup fails.
+// The lookup behind an 'o:R62422' spec – also what prefetch.js asks for
+function gzLookupParams(spec) {
+    return { osm_ids: spec.slice(2), format: 'json', polygon_geojson: 1 };
+}
+
 async function gzLoadBoundary(item) {
     item.failed = false;
     item.loading = true;
     gzRenderEntry(item);
     try {
-        const data = await nominatimFetch('lookup', {
-            osm_ids: item.spec.slice(2),
-            format: 'json',
-            polygon_geojson: 1,
-        });
+        const data = await nominatimFetch('lookup', gzLookupParams(item.spec));
         if (gzItems[item.id] !== item) return; // removed while loading
         const hit = Array.isArray(data) ? data[0] : null;
         if (!hit || !['Polygon', 'MultiPolygon'].includes(hit.geojson?.type)) {
@@ -297,13 +307,17 @@ function removeGameZoneArea(id) {
 }
 
 function clearGameZone() {
-    if (gzDrawing) {
-        gzDrawing = false;
-        gzDrawPoints = [];
-        gzClearDrawPreview();
-        gzUpdateDrawButton();
-    }
+    gzCancelDraw();
     Object.keys(gzItems).forEach((id) => removeGameZoneArea(Number(id)));
+}
+
+// Abandon a hand-drawn area that is not finished yet
+function gzCancelDraw() {
+    if (!gzDrawing) return;
+    gzDrawing = false;
+    gzDrawPoints = [];
+    gzClearDrawPreview();
+    gzUpdateDrawButton();
 }
 
 // ── Saved-state interface (see state.js) ──────────────────────────────────────

@@ -13,6 +13,7 @@ const NP_TYPES = [
         icon: '🚉',
         label: 'lyr_stations',
         match: (t) => /^(station|halt|tram_stop)$/.test(t.railway) || t.amenity === 'bus_station',
+        nodesOnly: true, // station buildings mapped as areas are not counted
     },
     { key: 'cinema', icon: '🎬', label: 'lyr_cinema', match: (t) => t.amenity === 'cinema' },
     { key: 'museum', icon: '🏛️', label: 'lyr_museum', match: (t) => t.tourism === 'museum' },
@@ -32,6 +33,22 @@ const NP_TYPES = [
         label: 'lyr_airports',
         match: (t) => t.aeroway === 'aerodrome' && !!t.iata,
     },
+];
+
+// Search radius, and the POI data sets (poidata.js) the table is built from
+const NP_RADIUS_KM = 25;
+const NP_FILTERS = [
+    '["amenity"="hospital"]',
+    '["railway"~"^(station|halt|tram_stop)$"]',
+    '["amenity"="bus_station"]',
+    '["amenity"="cinema"]',
+    '["tourism"="museum"]',
+    '["tourism"="zoo"]',
+    '["tourism"="aquarium"]',
+    '["amenity"="library"]',
+    '["leisure"="amusement_park"]',
+    '["leisure"="golf_course"]',
+    '["aeroway"="aerodrome"]["iata"]',
 ];
 
 let npActive = false;
@@ -91,8 +108,8 @@ async function fetchNearestPOIs(point) {
     resultEl.innerHTML = `<div style="color:#8b949e;font-size:12px;padding:4px 0">${t('nc_loading')}</div>`;
     setStatus(t('status_admin_loading'), 'loading');
 
-    const r = 25000;
-    const a = `around:${r},${point.lat},${point.lng}`;
+    // Only needed when the city's data sets do not cover the point (see below)
+    const a = `around:${NP_RADIUS_KM * 1000},${point.lat},${point.lng}`;
     const query = `[out:json][timeout:40];
 (
   node(${a})["amenity"~"^(hospital|cinema|library|fast_food|bus_station)$"];
@@ -112,13 +129,18 @@ async function fetchNearestPOIs(point) {
 out center tags;`;
 
     try {
-        const data = await overpassFetch(query);
-        const elements = data.elements ?? [];
+        // From the city's POI data sets, which reach 25 km beyond its bounding
+        // box (the layer cache does not, and could miss a closer POI outside
+        // it); for a point they do not cover, Overpass is asked around it.
+        const elements =
+            (await poiAreaAround(NP_FILTERS, point.lat, point.lng, NP_RADIUS_KM)) ??
+            (await overpassFetch(query)).elements ??
+            [];
 
-        const rows = NP_TYPES.map(({ key, icon, label, match }) => {
-            // Use only the point-centred query result: the layer cache is limited
-            // to the city bounding box and can miss closer POIs outside it.
-            const pool = elements.filter((el) => match(el.tags ?? {}));
+        const rows = NP_TYPES.map(({ key, icon, label, match, nodesOnly }) => {
+            const pool = elements.filter(
+                (el) => match(el.tags ?? {}) && (!nodesOnly || el.type === 'node'),
+            );
 
             let best = null,
                 bestDist = Infinity;

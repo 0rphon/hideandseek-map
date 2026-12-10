@@ -14,9 +14,10 @@
 //     tent:   ['museum,15,km,…'] }  tentacle questions         (tentacles.js)
 // Every list holds compact strings ("specs"); the heavy data behind them
 // (route geometry, boundaries, POIs) is re-derived from OSM, which is cheap
-// because the server caches those lookups. The same strings are used as URL
-// parameters for shareable links.
+// because the server caches those lookups.
 const STATE_LISTS = ['layers', 'bnd', 'gz', 'route', 'r', 'rq', 'tent'];
+// The part of a state that is answers given during a game, not the map itself
+const QUESTION_LISTS = ['r', 'rq', 'tent'];
 
 function normaliseState(raw) {
     const state = { v: 1, city: '' };
@@ -28,6 +29,26 @@ function normaliseState(raw) {
         ];
     }
     return state;
+}
+
+// A saved map: the state without any questions. What the map maker edits and
+// what a game starts from.
+function setupOnly(state) {
+    const setup = normaliseState(state);
+    for (const key of QUESTION_LISTS) setup[key] = [];
+    return setup;
+}
+
+// The setup of `map` with the questions of `current` – a running game
+// switching to another (or a corrected) map keeps its answers.
+function withSetupOf(current, map) {
+    const state = setupOnly(map);
+    for (const key of QUESTION_LISTS) state[key] = [...current[key]];
+    return state;
+}
+
+function stateIsEmpty(state) {
+    return !state.city && STATE_LISTS.every((key) => state[key].length === 0);
 }
 
 // Lists are compared as sets: the order of entries never matters, so two
@@ -72,5 +93,15 @@ function mergeStates(base, local, remote) {
 }
 
 if (typeof module !== 'undefined') {
-    module.exports = { STATE_LISTS, normaliseState, statesEqual, listDiff, mergeStates };
+    module.exports = {
+        STATE_LISTS,
+        QUESTION_LISTS,
+        normaliseState,
+        setupOnly,
+        withSetupOf,
+        stateIsEmpty,
+        statesEqual,
+        listDiff,
+        mergeStates,
+    };
 }

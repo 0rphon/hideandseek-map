@@ -5,7 +5,7 @@ services:
     container_name: hideandseek
     restart: unless-stopped
     # Nothing is required. An optional .env may hold tuning knobs
-    # (see "Self-hosting" in the README); it never holds secrets.
+    # (see "Running it" in the README); it never holds secrets.
     env_file:
       - path: .env
         required: false

@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect } = require('@playwright/test');
-const { startStack, startStaticHost, newDevice } = require('./harness');
+const { startStack, newDevice } = require('./harness');
 
 let stack;
 let devices;
@@ -24,22 +24,68 @@ test.afterEach(async () => {
 });
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-async function open(browser, { url = '', wait = 'ready' } = {}) {
+// mode: start this device in 'maker' or 'play' instead of where a first visit
+//       lands (the map maker on an empty server, otherwise play).
+// wait: 'ready' (default) or 'gate' – the password dialog of a running game.
+async function open(browser, { wait = 'ready', mode = null } = {}) {
     const device = await newDevice(browser, stack.url);
     devices.push(device);
-    await device.page.goto(stack.url + '/' + url);
+    if (mode) {
+        // once per tab – a later reload must keep what the test switched to
+        await device.context.addInitScript((m) => {
+            if (sessionStorage.getItem('test.mode')) return;
+            sessionStorage.setItem('test.mode', '1');
+            localStorage.setItem('hs.mode', m);
+        }, mode);
+    }
+    await device.page.goto(stack.url + '/');
+    await fast(device.page);
     if (wait === 'ready') await ready(device.page);
+    else await expect(dialog(device.page)).toBeVisible();
     return device.page;
 }
 
-// Started up and not in the middle of rebuilding the map
-const ready = (page) =>
-    page.waitForFunction(() => gameMode !== 'boot' && !applyingState && !dialogOpen());
+// The pauses between retries and progress polls, shortened for the tests
+const fast = (page) =>
+    page.evaluate(() => {
+        ROUTE_RETRY_DELAY_MS = 100;
+        PREFETCH_POLL_MS = 100;
+        PREFETCH_RETRY_PAUSE_MS = 100;
+    });
+
+// Started up, in a mode, and not in the middle of rebuilding the map
+const ready = (page) => page.waitForFunction(() => !_modeBusy && !applyingState && !dialogOpen());
+
+async function reload(page) {
+    await page.reload();
+    await fast(page);
+    await ready(page);
+}
+
+async function switchMode(page, mode) {
+    await page.click(mode === 'maker' ? '#modeMaker' : '#modePlay');
+    await page.waitForFunction((m) => appMode === m && !_modeBusy && !applyingState, mode);
+}
+
+const mode = (page) => page.evaluate(() => appMode);
+const dialog = (page) => page.locator('.dlg').last();
+const state = (page) => page.evaluate(() => serialiseState());
+const sorted = (s) =>
+    Object.fromEntries(
+        Object.entries(s).map(([k, v]) => [k, Array.isArray(v) ? [...v].sort() : v]),
+    );
 
 const openSection = (page, key) =>
     page.evaluate((k) => {
         document.querySelector(`summary[data-i18n="${k}"]`).parentElement.open = true;
     }, key);
+
+// ── Map maker ──
+async function chooseCity(page, name) {
+    await page.fill('#cityInput', name);
+    await page.press('#cityInput', 'Enter');
+    await expect(page.locator('#cityHint')).toContainText(name);
+}
 
 async function addLine(page, ref) {
     await openSection(page, 'sec_busroutes');
@@ -47,31 +93,53 @@ async function addLine(page, ref) {
     await page.press('#busRouteInput', 'Enter');
 }
 
+async function saveMap(page, name) {
+    await page.fill('#mapName', name);
+    await page.click('#mapSaveBtn');
+    await expect(page.locator('#mapStatus')).toHaveText('Saved on the server');
+}
+
+const pickMap = (page, label) => page.selectOption('#mapSelect', { label });
+const prefetchBox = (page) => page.locator('#prefetchBox');
+
+// A saved map, put on the server directly
+async function createMap(name, setup = {}) {
+    const r = await stack.api('presets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, state: { v: 1, city: 'Berlin', ...setup } }),
+    });
+    expect(r.status).toBe(201);
+    return r.data.id;
+}
+const savedMaps = async () => (await stack.api('presets')).data;
+const savedMap = async (id) => (await stack.api(`presets/${id}`)).data;
+
 const lineEntry = (page, ref) =>
     page.locator('#busRouteList .radius-item').filter({ hasText: `Line ${ref}` });
 const stopDots = (page) => page.locator('.leaflet-routeStops-pane path');
-
-async function chooseCity(page, name) {
-    await page.fill('#cityInput', name);
-    await page.press('#cityInput', 'Enter');
-    await expect(page.locator('#cityHint')).toContainText(name);
-}
+const line = (page, ref) =>
+    page.evaluate((r) => {
+        const item = Object.values(busRouteItems).find((i) => i.ref === r);
+        return item && { state: item.state, retries: item.retries, color: item.color };
+    }, ref);
 
 // Pick list of the city's rail lines
 const lineGroup = (page, kind) => page.locator(`#routeCatalog .rc-group[data-kind="${kind}"]`);
 const lineTick = (page, ref) => page.locator(`#routeCatalog input[data-ref="${ref}"]`);
 const lineChip = (page, ref) =>
     page.locator('#routeCatalog .rc-line', { has: page.locator(`input[data-ref="${ref}"]`) });
-const dialog = (page) => page.locator('.dlg').last();
-const state = (page) => page.evaluate(() => serialiseState());
 
-async function startGame(page, name, password) {
+// ── Play ──
+async function startGame(page, name, password, { map = null } = {}) {
     await page.getByRole('button', { name: /Start a game/ }).click();
+    if (map) await dialog(page).locator('select[name="map"]').selectOption({ label: map });
     await dialog(page).locator('input[name="name"]').fill(name);
     await dialog(page).locator('input[name="password"]').fill(password);
     await dialog(page).getByRole('button', { name: 'Start game' }).click();
     await expect(page.locator('#gamePanel')).toContainText(name);
     await expect(page.locator('#gameSyncText')).toHaveText('saved');
+    await ready(page);
 }
 
 async function joinGame(page, password) {
@@ -79,20 +147,26 @@ async function joinGame(page, password) {
     await dialog(page).getByRole('button', { name: 'Join game' }).click();
 }
 
-// ── Transit lines: stations ───────────────────────────────────────────────────
-test('a transit line gets one dot per station; reload is served from the cache', async ({
+// ══ Map maker ═════════════════════════════════════════════════════════════════
+test('an empty server opens in the map maker; a line gets one dot per station; the unsaved map survives a reload', async ({
     browser,
 }) => {
     const page = await open(browser);
-    await addLine(page, 'U2');
+    expect(await mode(page)).toBe('maker');
+    await expect(page.locator('#modeMaker')).toHaveClass(/active/);
+    await expect(page.locator('#mapStatus')).toHaveText('New map – choose a city to begin');
+    // The question tools belong to a game
+    await expect(page.locator('summary[data-i18n="sec_radius"]')).toBeHidden();
+    await expect(page.locator('#gameSection')).toBeHidden();
 
+    await chooseCity(page, 'Berlin');
+    await addLine(page, 'U2');
     await expect(lineEntry(page, 'U2')).toContainText('29 stations');
     await expect(stopDots(page)).toHaveCount(29);
     // Dots are drawn in the line colour on a white fill
     const dot = stopDots(page).first();
     await expect(dot).toHaveAttribute('fill', '#ffffff');
-    const lineColor = await page.evaluate(() => Object.values(busRouteItems)[0].color);
-    await expect(dot).toHaveAttribute('stroke', lineColor);
+    await expect(dot).toHaveAttribute('stroke', (await line(page, 'U2')).color);
 
     // Station popup names the station and the line
     await page.evaluate(() => {
@@ -104,16 +178,18 @@ test('a transit line gets one dot per station; reload is served from the cache',
     await expect(page.locator('.leaflet-popup-content')).toContainText('Alexanderplatz');
     await expect(page.locator('.leaflet-popup-content')).toContainText('Line U2');
 
-    // The address bar no longer carries the state …
-    await expect.poll(() => page.evaluate(() => location.search)).toBe('');
-    // … it survives a reload anyway, without asking Overpass again
+    // Not saved: nothing on the server, but the draft is kept in this browser …
+    await expect(page.locator('#mapStatus')).toHaveText('New map – not saved yet');
+    expect(await savedMaps()).toEqual([]);
     await expect
-        .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('hs.localState'))?.route))
+        .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('hs.maker'))?.state.route))
         .toEqual(['U2']);
-    await page.reload();
-    await ready(page);
+    // … so it survives a reload, without asking Overpass again
+    await reload(page);
+    expect(await mode(page)).toBe('maker');
     await expect(lineEntry(page, 'U2')).toContainText('29 stations');
     await expect(stopDots(page)).toHaveCount(29);
+    await expect(page.locator('#mapStatus')).toHaveText('New map – not saved yet');
     expect(stack.mock.routeCalls('U2')).toBe(1);
 });
 
@@ -121,14 +197,17 @@ test('station dots can be hidden and shown; removing the line removes them', asy
     browser,
 }) => {
     const page = await open(browser);
+    await chooseCity(page, 'Berlin');
     await addLine(page, 'U2');
     await expect(stopDots(page)).toHaveCount(29);
 
     await page.uncheck('#routeStopsToggle');
     await expect(stopDots(page)).toHaveCount(0);
     // The choice is remembered on this device
-    await page.reload();
-    await ready(page);
+    await expect
+        .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('hs.maker'))?.state.route))
+        .toEqual(['U2']);
+    await reload(page);
     await expect(lineEntry(page, 'U2')).toContainText('29 stations');
     await expect(stopDots(page)).toHaveCount(0);
     await openSection(page, 'sec_busroutes');
@@ -144,37 +223,14 @@ test('station dots can be hidden and shown; removing the line removes them', asy
 
 test('an unknown line number is reported and not kept', async ({ browser }) => {
     const page = await open(browser);
+    await chooseCity(page, 'Berlin');
     await addLine(page, 'NOPE');
     await expect(page.locator('#status')).toHaveText('Route NOPE not found');
     await expect(page.locator('#busRouteList .radius-item')).toHaveCount(0);
     expect((await state(page)).route).toEqual([]);
 });
 
-test('a line that fails to load while restoring stays in the map state and can be retried', async ({
-    browser,
-}) => {
-    stack.mock.failRefs.add('U8');
-    // Shared link (old URL format) with two lines
-    const page = await open(browser, {
-        url: '?city=Berlin&route=U2&route=U8&r=52.50000,13.40000,2',
-    });
-
-    await expect(lineEntry(page, 'U2')).toContainText('29 stations');
-    await expect(lineEntry(page, 'U8')).toHaveClass(/route-failed/);
-    await expect(lineEntry(page, 'U8')).toContainText('Could not be loaded');
-    // Not dropped from the state – a hiccup must never delete a line for everyone
-    expect((await state(page)).route.sort()).toEqual(['U2', 'U8']);
-    expect((await state(page)).r).toEqual(['52.50000,13.40000,2']);
-    expect(await page.evaluate(() => location.search)).toBe('');
-
-    stack.mock.failRefs.delete('U8');
-    await lineEntry(page, 'U8').locator('[data-act="retry"]').click();
-    await expect(lineEntry(page, 'U8')).toContainText('3 stations');
-    await expect(lineEntry(page, 'U8')).not.toHaveClass(/route-failed/);
-    await expect(stopDots(page)).toHaveCount(32);
-});
-
-// ── Transit lines: pick list of all rail lines in the city ────────────────────
+// ── Pick list of all rail lines in the city ───────────────────────────────────
 test('choosing a city lists its rail lines; ticking draws a line, unticking removes it', async ({
     browser,
 }) => {
@@ -205,13 +261,10 @@ test('choosing a city lists its rail lines; ticking draws a line, unticking remo
     await expect(lineEntry(page, 'U2')).toContainText('29 stations');
     await expect(stopDots(page)).toHaveCount(29);
     await expect(lineGroup(page, 'subway').locator('.rc-count')).toHaveText('1 / 2');
-    const color = await page.evaluate(() => Object.values(busRouteItems)[0].color);
+    const { color } = await line(page, 'U2');
     expect(await lineChip(page, 'U2').evaluate((el) => el.style.getPropertyValue('--line'))).toBe(
         color,
     );
-    await expect
-        .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('hs.localState'))?.route))
-        .toEqual(['U2']);
 
     // Untick → gone
     await lineTick(page, 'U2').uncheck();
@@ -226,6 +279,7 @@ test('choosing a city lists its rail lines; ticking draws a line, unticking remo
     await expect(lineTick(page, 'U2')).toBeChecked();
     await expect(lineTick(page, 'U8')).toBeChecked();
     await expect(lineGroup(page, 'subway').locator('.rc-count')).toHaveText('2 / 2');
+    await expect(page.locator('#status')).toHaveText('2 lines loaded');
 
     // The list follows changes made elsewhere: ✕ in the list of drawn lines,
     // a line number typed into the field
@@ -238,17 +292,15 @@ test('choosing a city lists its rail lines; ticking draws a line, unticking remo
 
     // Reload: the ticks are back, and the list came from the server's cache
     await expect
-        .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('hs.localState'))?.route))
+        .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('hs.maker'))?.state.route))
         .toEqual(['U2', 'S1']);
-    await page.reload();
-    await ready(page);
+    await reload(page);
     await openSection(page, 'sec_busroutes');
     await expect(lineTick(page, 'U2')).toBeChecked();
     await expect(lineTick(page, 'S1')).toBeChecked();
     await expect(lineTick(page, 'U8')).not.toBeChecked();
     await expect(lineTick(page, 'M10')).not.toBeChecked();
-    const berlin = stack.mock.catalogCalls().filter((q) => q.includes('area(3600062422)'));
-    expect(berlin).toHaveLength(1);
+    expect(stack.mock.catalogCalls()).toHaveLength(1);
 });
 
 test('the list of rail lines can be retried when it fails to load', async ({ browser }) => {
@@ -269,35 +321,483 @@ test('the list of rail lines can be retried when it fails to load', async ({ bro
     await expect(lineTick(page, 'U2')).toBeChecked();
 });
 
-test('a line ticked on one device is ticked for every player', async ({ browser }) => {
-    const a = await open(browser);
-    await chooseCity(a, 'Berlin');
-    await startGame(a, 'Linien', 'hunter2');
-    const b = await open(browser, { wait: 'gate' });
-    await joinGame(b, 'hunter2');
-    await ready(b);
-    await openSection(a, 'sec_busroutes');
-    await openSection(b, 'sec_busroutes');
-    await expect(b.locator('#routeCatalog .rc-title')).toHaveText('All rail lines in Berlin');
-
-    await lineTick(a, 'S1').check();
-    await expect(lineTick(b, 'S1')).toBeChecked();
-    await expect(lineEntry(b, 'S1')).toContainText('3 stations');
-
-    await lineTick(b, 'S1').uncheck();
-    await expect(lineTick(a, 'S1')).not.toBeChecked();
-    await expect(a.locator('#busRouteList .radius-item')).toHaveCount(0);
-    expect((await state(a)).route).toEqual([]);
-});
-
-// ── Game: start, join, live sync ──────────────────────────────────────────────
-test('start a game, join from a second device with the password, edits sync both ways', async ({
+// ── Lines that fail to load ───────────────────────────────────────────────────
+test('lines that fail in a bulk download are retried once the others are through', async ({
     browser,
 }) => {
+    // The server asks Overpass three times per request: U8's first request fails
+    stack.mock.failTimes.set('U8', 3);
+    const page = await open(browser);
+    await chooseCity(page, 'Berlin');
+    await openSection(page, 'sec_busroutes');
+
+    await lineGroup(page, 'subway').locator('input[data-all]').check();
+    await expect(lineEntry(page, 'U2')).toContainText('29 stations');
+    await expect(lineEntry(page, 'U8')).toContainText('3 stations');
+    await expect(page.locator('#status')).toHaveText('2 lines loaded');
+    expect((await line(page, 'U8')).retries).toBe(1);
+    expect((await line(page, 'U2')).retries).toBe(0);
+    expect(stack.mock.routeCalls('U8')).toBe(4);
+    expect(stack.mock.routeCalls('U2')).toBe(1);
+
+    // A line that keeps failing is given up after three more attempts: it
+    // stays on the list – and in the map – with a retry button
+    stack.mock.failRefs.add('S1');
+    await lineTick(page, 'S1').check();
+    await expect(page.locator('#status')).toHaveText(
+        'Line S1 could not be loaded – retry with ↻ in Transit Lines',
+    );
+    await expect(lineEntry(page, 'S1')).toHaveClass(/route-failed/);
+    await expect(lineEntry(page, 'S1')).toContainText('Could not be loaded');
+    expect((await line(page, 'S1')).retries).toBe(3);
+    expect(stack.mock.routeCalls('S1')).toBe(12); // (1 + 3 retries) × 3 by the server
+    expect((await state(page)).route).toEqual(['U2', 'U8', 'S1']);
+    await expect(lineChip(page, 'S1')).toHaveClass(/rc-failed/);
+
+    stack.mock.failRefs.delete('S1');
+    await lineEntry(page, 'S1').locator('[data-act="retry"]').click();
+    await expect(lineEntry(page, 'S1')).toContainText('3 stations');
+    await expect(lineEntry(page, 'S1')).not.toHaveClass(/route-failed/);
+});
+
+test('a line that fails while a saved map is opened is retried, never dropped', async ({
+    browser,
+}) => {
+    const id = await createMap('Zwei Linien', { route: ['U2', 'U8'] });
+    stack.mock.failTimes.set('U8', 3);
+    const page = await open(browser, { mode: 'maker' });
+    await pickMap(page, 'Zwei Linien');
+
+    await expect(lineEntry(page, 'U2')).toContainText('29 stations');
+    await expect(lineEntry(page, 'U8')).toContainText('3 stations');
+    expect((await line(page, 'U8')).retries).toBe(1);
+    expect(stack.mock.routeCalls('U8')).toBe(4);
+    await expect(stopDots(page)).toHaveCount(32);
+    // The failure never counted as a change to the map
+    await expect(page.locator('#mapStatus')).toHaveText('Saved on the server');
+    expect((await savedMap(id)).state.route).toEqual(['U2', 'U8']);
+});
+
+// ── Saving a map: prefetch ────────────────────────────────────────────────────
+test('saving a map stores it on the server and fetches its game data; the game then needs no public server', async ({
+    browser,
+}) => {
+    const page = await open(browser);
+    await chooseCity(page, 'Berlin');
+    await addLine(page, 'U2');
+    await expect(lineEntry(page, 'U2')).toContainText('29 stations');
+
+    stack.mock.flags.delayMs = 60; // slow enough to see the progress
+    await page.fill('#mapName', 'Berlin Ring');
+    await page.click('#mapSaveBtn');
+    await expect(page.locator('#status')).toHaveText('Map “Berlin Ring” saved');
+    await expect(page.locator('#mapStatus')).toHaveText('Saved on the server');
+    await expect(prefetchBox(page).locator('.pf-running')).toContainText(
+        /Fetching game data … \d+ \/ \d+/,
+    );
+    await expect(prefetchBox(page).locator('.pf-ready')).toContainText(
+        /Game data ready \(\d+ data sets on the server\)/,
+        { timeout: 60_000 },
+    );
+    stack.mock.flags.delayMs = 0;
+
+    // The map is on the server, without any questions
+    const maps = await savedMaps();
+    expect(maps.map((m) => m.name)).toEqual(['Berlin Ring']);
+    expect(sorted((await savedMap(maps[0].id)).state)).toEqual({
+        v: 1,
+        city: 'Berlin',
+        layers: [],
+        bnd: [],
+        gz: [],
+        route: ['U2'],
+        r: [],
+        rq: [],
+        tent: [],
+    });
+    await expect(page.locator('#mapSelect option')).toHaveText(['＋ New map', 'Berlin Ring']);
+
+    // What was fetched: the POI layers of the city …
+    const queries = stack.mock.calls.overpass;
+    const asked = (...parts) => queries.some((q) => parts.every((part) => q.includes(part)));
+    expect(asked('node(52.3382448,13.088345,52.6755087,13.7611609)["amenity"="hospital"]')).toBe(
+        true,
+    );
+    expect(asked('["boundary"="postal_code"]')).toBe(true);
+    // … the data sets of the "nearest" tools: the city's box plus 25 km …
+    expect(asked('node(52.11,12.71,52.91,14.14)["amenity"="hospital"]', 'out center tags;')).toBe(
+        true,
+    );
+    expect(asked('node(52.11,12.71,52.91,14.14)["tourism"="museum"]')).toBe(true);
+    // … the stations for the name-length question …
+    expect(asked('["highway"="bus_stop"]["name"]')).toBe(true);
+    expect(asked('["railway"="tram_stop"]["name"]')).toBe(true);
+    // … and the admin-level overlays, in both languages of the app
+    const lookups = stack.mock.calls.nominatim.map((url, i) => ({
+        url,
+        lang: stack.mock.calls.languages[i],
+    }));
+    for (const lang of ['de', 'en']) {
+        const zooms = lookups
+            .filter((l) => l.lang === lang && l.url.startsWith('/reverse'))
+            .map((l) => Number(new URL(l.url, 'http://x').searchParams.get('zoom')));
+        expect(zooms.sort((a, b) => a - b)).toEqual([5, 8, 10, 14]);
+        expect(lookups.some((l) => l.lang === lang && l.url.startsWith('/search'))).toBe(true);
+    }
+    const job = await page.evaluate(() => ({
+        total: prefetchJob.total,
+        done: prefetchJob.done,
+        failed: prefetchJob.failed.length,
+        queries: prefetchJob.plan.overpass.length,
+    }));
+    expect(job.done).toBe(job.total);
+    expect(job.failed).toBe(0);
+    expect(queries.length).toBe(job.queries);
+
+    // A game on this map is served from the server's cache alone
+    const upstream = () => queries.length + stack.mock.calls.nominatim.length;
+    const before = upstream();
+    await switchMode(page, 'play');
+    await startGame(page, 'Finale', 'pw');
+    await expect(lineEntry(page, 'U2')).toContainText('29 stations');
+    await page.evaluate(() => toggleLayer('hospitals', true));
+    await expect(page.locator('#cnt-hospitals')).toHaveText('(2)');
+    await page.evaluate(() => toggleBoundaryLayer('admin2'));
+    await expect(page.locator('#bnd-admin2')).toHaveClass(/active/);
+    await page.evaluate(() => fetchNearestPOIs({ lat: 52.5, lng: 13.4 }));
+    await expect(page.locator('#npResult')).toContainText('Klinik Nord');
+    await expect(page.locator('#npResult')).toContainText('Altes Museum');
+    // "Our station's name has 12 characters" – Hauptbahnhof stays, Ostkreuz goes
+    await openSection(page, 'sec_stationlen');
+    await page.fill('#slLen', '12');
+    await page.evaluate(() => runStationLengthCheck());
+    await expect(page.locator('#slResult')).toContainText('1 possible · ❌ 1 eliminated');
+    await expect(page.locator('#slResult')).toContainText('Hauptbahnhof');
+    // A tentacle question: museums within 15 km of a point
+    await page.evaluate(() => tentAddFromSpec('museum,15,km,52.50000,13.40000,0'));
+    await expect(page.locator('#tentacleCards .tent-card')).toHaveCount(1);
+    await expect(page.locator('#tentacleCards')).toContainText('Altes Museum');
+    expect(upstream()).toBe(before);
+
+    // Back in the map maker the saved map is checked again – all there
+    await switchMode(page, 'maker');
+    await expect(page.locator('#mapStatus')).toHaveText('Saved on the server');
+    await expect(prefetchBox(page).locator('.pf-ready')).toBeVisible();
+    expect(upstream()).toBe(before);
+});
+
+test('game data that cannot be fetched is tried again at the end, then reported with a retry button', async ({
+    browser,
+}) => {
+    stack.mock.flags.failPois = true;
+    const page = await open(browser);
+    await chooseCity(page, 'Berlin');
+    await saveMap(page, 'Pech');
+
+    await expect(prefetchBox(page).locator('.pf-failed')).toContainText(
+        /\d+ of \d+ data sets could not be fetched/,
+        { timeout: 60_000 },
+    );
+    const job = await page.evaluate(() => ({
+        total: prefetchJob.total,
+        done: prefetchJob.done,
+        failed: prefetchJob.failed.map((f) => f.what),
+    }));
+    // Lines and boundaries are there; every POI data set is missing
+    expect(job.failed.length).toBeGreaterThan(20);
+    expect(job.done + job.failed.length).toBe(job.total);
+    expect(job.failed.every((q) => /out center( bb)? tags;$/.test(q))).toBe(true);
+    // Each was asked for three times (and the server asks Overpass 3× per try)
+    const hospitals = 'node(52.11,12.71,52.91,14.14)["amenity"="hospital"]';
+    expect(stack.mock.poiCalls().filter((q) => q.includes(hospitals))).toHaveLength(9);
+    // The map itself is saved all the same
+    await expect(page.locator('#mapStatus')).toHaveText('Saved on the server');
+
+    stack.mock.flags.failPois = false;
+    await prefetchBox(page).getByRole('button', { name: 'Retry' }).click();
+    await expect(prefetchBox(page).locator('.pf-ready')).toBeVisible({ timeout: 60_000 });
+    expect(await page.evaluate(() => prefetchJob.failed.length)).toBe(0);
+});
+
+test('an area too large to fetch whole only gets its lines prepared, and says so', async ({
+    browser,
+}) => {
+    const page = await open(browser);
+    await chooseCity(page, 'Japan');
+    await saveMap(page, 'Ganz Japan');
+
+    await expect(prefetchBox(page).locator('.pf-ready')).toBeVisible();
+    await expect(prefetchBox(page).locator('.pf-note')).toContainText('too large');
+    await expect(prefetchBox(page).locator('.pf-note')).toContainText('km²');
+    // Only the list of rail lines was asked for – no POI of all of Japan
+    expect(await page.evaluate(() => prefetchJob.plan.overpass.length)).toBe(1);
+    expect(stack.mock.poiCalls()).toEqual([]);
+
+    // The "nearest" tools ask around the clicked point there, as they used to
+    await page.evaluate(() => fetchNearestPOIs({ lat: 35.68, lng: 139.76 }));
+    await expect(page.locator('#status')).toHaveText('Comparison complete');
+    expect(stack.mock.poiCalls()).toHaveLength(1);
+    expect(stack.mock.poiCalls()[0]).toContain('around:25000,35.68,139.76');
+});
+
+// ── Saved maps ────────────────────────────────────────────────────────────────
+test('saved maps can be opened, changed, renamed, overwritten and deleted', async ({ browser }) => {
+    const alt = await createMap('Alt', { route: ['U2'] });
+    const zweite = await createMap('Zweite', { route: ['U8'] });
+    const page = await open(browser, { mode: 'maker' });
+    await expect(page.locator('#mapSelect option')).toHaveText(['＋ New map', 'Alt', 'Zweite']);
+    await expect(page.locator('#mapDeleteBtn')).toBeDisabled();
+
+    await pickMap(page, 'Alt');
+    await expect(lineEntry(page, 'U2')).toContainText('29 stations');
+    await expect(page.locator('#mapName')).toHaveValue('Alt');
+    await expect(page.locator('#mapStatus')).toHaveText('Saved on the server');
+    await expect(page.locator('#status')).toHaveText('Map “Alt” opened');
+
+    // A change shows as unsaved; opening another map asks first
+    await addLine(page, 'S1');
+    await expect(lineEntry(page, 'S1')).toContainText('3 stations');
+    await expect(page.locator('#mapStatus')).toHaveText('Unsaved changes');
+    await pickMap(page, 'Zweite');
+    await expect(dialog(page)).toContainText('not saved');
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.locator('#mapSelect')).toHaveValue(alt);
+    await expect(lineEntry(page, 'S1')).toContainText('3 stations');
+
+    // Saving under a new name renames the map – it stays the same map
+    await saveMap(page, 'Neu');
+    expect((await savedMaps()).map((m) => [m.id, m.name])).toEqual([
+        [alt, 'Neu'],
+        [zweite, 'Zweite'],
+    ]);
+    expect((await savedMap(alt)).state.route).toEqual(['U2', 'S1']);
+    // … but not to the name of another map
+    await page.fill('#mapName', 'zweite');
+    await page.click('#mapSaveBtn');
+    await expect(page.locator('#status')).toHaveText('Another map is already called “zweite”');
+    expect((await savedMap(alt)).name).toBe('Neu');
+    await page.fill('#mapName', 'Neu');
+    await expect(page.locator('#mapStatus')).toHaveText('Saved on the server');
+
+    // A new map starts empty; saving it under an existing name asks first
+    await pickMap(page, '＋ New map');
+    await expect(page.locator('#busRouteList .radius-item')).toHaveCount(0);
+    await expect(page.locator('#mapName')).toHaveValue('');
+    expect(await state(page)).toMatchObject({ city: '', route: [] });
+    await chooseCity(page, 'Berlin');
+    await addLine(page, 'M10');
+    await expect(lineEntry(page, 'M10')).toContainText('3 stations');
+    await page.fill('#mapName', 'ZWEITE');
+    await page.click('#mapSaveBtn');
+    await expect(dialog(page)).toContainText('already exists');
+    await dialog(page).getByRole('button', { name: 'Overwrite' }).click();
+    await expect(page.locator('#mapStatus')).toHaveText('Saved on the server');
+    expect(await savedMaps()).toHaveLength(2);
+    expect((await savedMap(zweite)).state.route).toEqual(['M10']);
+    await expect(page.locator('#mapSelect')).toHaveValue(zweite);
+
+    // Delete
+    await page.click('#mapDeleteBtn');
+    await expect(dialog(page)).toContainText('Delete the map Zweite');
+    await dialog(page).getByRole('button', { name: 'Delete map' }).click();
+    await expect(page.locator('#status')).toHaveText('Map “Zweite” deleted');
+    expect((await savedMaps()).map((m) => m.name)).toEqual(['Neu']);
+    await expect(page.locator('#mapSelect option')).toHaveText(['＋ New map', 'Neu']);
+    await expect(page.locator('#busRouteList .radius-item')).toHaveCount(0);
+    await expect(page.locator('#mapStatus')).toHaveText('New map – choose a city to begin');
+});
+
+test('the local map of the version before the modes becomes the first draft', async ({
+    browser,
+}) => {
+    const device = await newDevice(browser, stack.url);
+    devices.push(device);
+    const { page } = device;
+    await device.context.addInitScript(() => {
+        if (localStorage.getItem('hs.maker')) return;
+        localStorage.setItem(
+            'hs.localState',
+            JSON.stringify({ v: 1, city: 'Berlin', route: ['U2'], r: ['52.50000,13.40000,2'] }),
+        );
+    });
+    await page.goto(stack.url + '/');
+    await ready(page);
+
+    expect(await mode(page)).toBe('maker');
+    await expect(lineEntry(page, 'U2')).toContainText('29 stations');
+    await expect(page.locator('#mapStatus')).toHaveText('New map – not saved yet');
+    // the map only – a radius is a question, and those belong to a game
+    expect(await state(page)).toMatchObject({ city: 'Berlin', route: ['U2'], r: [] });
+});
+
+test('a map needs a name and a city before it can be saved', async ({ browser }) => {
+    const page = await open(browser);
+    await page.click('#mapSaveBtn');
+    await expect(page.locator('#status')).toHaveText('Give the map a name first');
+    await page.fill('#mapName', 'Leer');
+    await page.click('#mapSaveBtn');
+    await expect(page.locator('#status')).toHaveText('Choose a city first');
+    expect(await savedMaps()).toEqual([]);
+});
+
+// ── Modes ─────────────────────────────────────────────────────────────────────
+test('switching to play and back keeps the unsaved map; the mode is remembered', async ({
+    browser,
+}) => {
+    const page = await open(browser);
+    await chooseCity(page, 'Berlin');
+    await addLine(page, 'U2');
+    await expect(lineEntry(page, 'U2')).toContainText('29 stations');
+
+    await switchMode(page, 'play');
+    await expect(page.locator('#modePlay')).toHaveClass(/active/);
+    // Without a game – and without a saved map to start one on – only the lobby
+    await expect(page.locator('#gamePanel')).toContainText('No game is running');
+    await expect(page.locator('#gamePanel')).toContainText('Build one in the map maker');
+    expect(await state(page)).toMatchObject({ city: '', route: [] });
+    await expect(stopDots(page)).toHaveCount(0);
+    for (const hidden of ['#cityInput', '#makerSection', '#busRouteList']) {
+        await expect(page.locator(hidden)).toBeHidden();
+    }
+    await expect(page.locator('summary[data-i18n="sec_radius"]')).toBeHidden();
+
+    // Remembered across a reload
+    await reload(page);
+    expect(await mode(page)).toBe('play');
+    await expect(page.locator('#gamePanel')).toContainText('No game is running');
+
+    await page.getByRole('button', { name: /Open the map maker/ }).click();
+    await page.waitForFunction(() => appMode === 'maker' && !_modeBusy && !applyingState);
+    await expect(lineEntry(page, 'U2')).toContainText('29 stations');
+    await expect(page.locator('#cityInput')).toHaveValue('Berlin');
+    await expect(page.locator('#mapStatus')).toHaveText('New map – not saved yet');
+    expect(stack.mock.routeCalls('U2')).toBe(1);
+});
+
+test('without the server the app waits and asks to try again', async ({ browser }) => {
+    const device = await newDevice(browser, stack.url);
+    devices.push(device);
+    const { page, context } = device;
+    await context.route('**/api/status', (route) => route.abort());
+    await page.goto(stack.url + '/');
+
+    await expect(dialog(page)).toContainText('Server not reachable');
+    await dialog(page).getByRole('button', { name: 'Try again' }).click();
+    await expect(dialog(page)).toContainText('Server not reachable');
+    expect(await mode(page)).toBe('boot');
+
+    await context.unroute('**/api/status');
+    await dialog(page).getByRole('button', { name: 'Try again' }).click();
+    await ready(page);
+    expect(await mode(page)).toBe('maker');
+});
+
+// ── Lines and stations outside the play area ──────────────────────────────────
+test('parts of lines and stations outside the play area are grey', async ({ browser }) => {
+    // The line runs 2.6 km from (52.50, 13.40) to the south-east; the play
+    // area is a circle of 0.8 km around its first station
+    await createMap('Kiez', { route: ['U8'], gz: ['c:52.50000,13.40000,0.8,Kiez'] });
+    const page = await open(browser, { mode: 'maker' });
+    await pickMap(page, 'Kiez');
+    await expect(lineEntry(page, 'U8')).toContainText('3 stations');
+
+    const GREY = '#8b949e';
+    const drawn = () =>
+        page.evaluate(() => {
+            const item = Object.values(busRouteItems)[0];
+            return {
+                color: item.color,
+                lines: item.layers.map((l) => l.options.color),
+                // by station, north to south
+                stops: item.stopLayers
+                    .map((l) => [l.getLatLng().lat, l.options.color, l.options.fillColor])
+                    .sort((a, b) => b[0] - a[0]),
+            };
+        });
+
+    let d = await drawn();
+    expect(d.lines.sort()).toEqual([GREY, d.color].sort());
+    expect(d.stops).toEqual([
+        [52.5, d.color, '#ffffff'],
+        [52.49, GREY, '#d0d7de'],
+        [52.48, GREY, '#d0d7de'],
+    ]);
+    // … and that is what is on the screen
+    await expect(page.locator(`.leaflet-overlay-pane path[stroke="${GREY}"]`)).toHaveCount(1);
+    await expect(page.locator(`.leaflet-overlay-pane path[stroke="${d.color}"]`)).toHaveCount(1);
+    await expect(page.locator(`.leaflet-routeStops-pane path[stroke="${GREY}"]`)).toHaveCount(2);
+    // The line changes colour exactly on the border of the play area
+    const cut = await page.evaluate(() => {
+        const item = Object.values(busRouteItems)[0];
+        const inside = item.layers.find((l) => !l.hsOutside).getLatLngs()[0];
+        const outside = item.layers.find((l) => l.hsOutside).getLatLngs()[0];
+        return {
+            metres: map.distance(L.latLng(52.5, 13.4), inside.at(-1)),
+            joined: inside.at(-1).equals(outside[0]),
+        };
+    });
+    expect(cut.metres).toBeGreaterThan(780);
+    expect(cut.metres).toBeLessThan(801);
+    expect(cut.joined).toBe(true);
+
+    // Another colour palette recolours the inside only
+    await page.evaluate(() => setColorMode('colorblind'));
+    const cb = await drawn();
+    expect(cb.color).not.toBe(d.color);
+    expect(cb.lines.sort()).toEqual([GREY, cb.color].sort());
+    expect(cb.stops[0]).toEqual([52.5, cb.color, '#ffffff']);
+    expect(cb.stops[2]).toEqual([52.48, GREY, '#d0d7de']);
+
+    // Without a play area nothing is outside …
+    await openSection(page, 'sec_gamezone');
+    await page.locator('#gzList [data-act="remove"]').click();
+    await expect.poll(async () => (await drawn()).lines).toEqual([cb.color]);
+    d = await drawn();
+    expect(d.stops.every(([, stroke, fill]) => stroke === d.color && fill === '#ffffff')).toBe(
+        true,
+    );
+
+    // … and an area that holds the whole line leaves it coloured
+    await page.fill('#gzInput', 'Berlin');
+    await page.press('#gzInput', 'Enter');
+    await expect(page.locator('#gzList .radius-item')).toHaveCount(1);
+    await expect.poll(async () => (await drawn()).lines).toEqual([d.color]);
+
+    // The same holds during a game (the saved map still has the small circle)
+    await switchMode(page, 'play');
+    await startGame(page, 'Grau', 'pw');
+    await expect(lineEntry(page, 'U8')).toContainText('3 stations');
+    // (a line drawn anew takes the next colour of the palette)
+    await expect
+        .poll(async () => {
+            const g = await drawn();
+            return g.lines.length === 2 && g.lines.includes(GREY) && g.lines.includes(g.color);
+        })
+        .toBe(true);
+    await expect(page.locator(`.leaflet-routeStops-pane path[stroke="${GREY}"]`)).toHaveCount(2);
+});
+
+// ══ Play ══════════════════════════════════════════════════════════════════════
+test('start a game on a saved map, join from a second device with the password, questions sync both ways', async ({
+    browser,
+}) => {
+    await createMap('Berlin', { route: ['U2'] });
     const a = await open(browser);
-    await addLine(a, 'U2');
-    await expect(lineEntry(a, 'U2')).toContainText('29 stations');
+    // With a saved map a first visit lands in play mode
+    expect(await mode(a)).toBe('play');
+    await expect(a.locator('#gamePanel')).toContainText('No game is running');
     await startGame(a, 'Berlin Test', 'hunter2');
+    await expect(lineEntry(a, 'U2')).toContainText('29 stations');
+    await expect(stopDots(a)).toHaveCount(29);
+
+    // The map of a game is not edited here: no city, no play area, no line input
+    await openSection(a, 'sec_busroutes');
+    for (const hidden of ['#cityInput', '#gzInput', '#busRouteInput', '#routeCatalog']) {
+        await expect(a.locator(hidden)).toBeHidden();
+    }
+    await expect(lineEntry(a, 'U2').locator('[data-act="remove"]')).toBeHidden();
+    await expect(a.locator('#routeStopsToggle')).toBeVisible();
+    await expect(a.locator('summary[data-i18n="sec_radius"]')).toBeVisible();
 
     // The server knows the game by name but gives its map only to players
     expect((await stack.api('status')).data.game.name).toBe('Berlin Test');
@@ -321,25 +821,43 @@ test('start a game, join from a second device with the password, edits sync both
     });
     await expect(b.locator('#radiusList .radius-item')).toHaveCount(1);
 
-    // B removes the line → disappears on A, the radius stays
-    await openSection(b, 'sec_busroutes');
-    await lineEntry(b, 'U2').locator('[data-act="remove"]').click();
-    await expect(a.locator('#busRouteList .radius-item')).toHaveCount(0);
-    await expect(stopDots(a)).toHaveCount(0);
-    await expect(a.locator('#radiusList .radius-item')).toHaveCount(1);
+    // B adds a radius question → appears on A; B removes the radius → gone on A
+    await b.evaluate(() => {
+        addRadiusQuestion();
+        _rqSetCenter(_rqQuestions.at(-1), 52.52, 13.41);
+    });
+    await expect(a.locator('#rqCards .tent-card')).toHaveCount(1);
+    await b.evaluate(() => clearAllRadii());
+    await expect(a.locator('#radiusList .radius-item')).toHaveCount(0);
+    await expect(a.locator('#rqCards .tent-card')).toHaveCount(1);
 
-    // B reloads: no password prompt again, the game map comes from the server
-    await b.reload();
-    await ready(b);
+    // B reloads: no password prompt again, the game comes from the server
+    await reload(b);
     await expect(b.locator('#gamePanel')).toContainText('Berlin Test');
-    await expect(b.locator('#radiusList .radius-item')).toHaveCount(1);
-    expect((await state(b)).route).toEqual([]);
+    await expect(b.locator('#rqCards .tent-card')).toHaveCount(1);
+    await expect(lineEntry(b, 'U2')).toContainText('29 stations');
 
-    // Each line was fetched from Overpass exactly once for both devices
+    // The line was fetched from Overpass exactly once for both devices
     expect(stack.mock.routeCalls('U2')).toBe(1);
 });
 
+test('a plain click on the map sets the radius centre only during a game', async ({ browser }) => {
+    await createMap('Berlin');
+    const page = await open(browser, { mode: 'maker' });
+    await page.mouse.click(800, 400);
+    expect(await page.evaluate(() => clickedPoint)).toBeNull();
+
+    await switchMode(page, 'play');
+    await startGame(page, 'Klick', 'pw');
+    await page.mouse.click(800, 400);
+    expect(await page.evaluate(() => clickedPoint)).not.toBeNull();
+    // … and leaving the game clears it again
+    await switchMode(page, 'maker');
+    expect(await page.evaluate(() => clickedPoint)).toBeNull();
+});
+
 test('simultaneous edits on two devices are merged, nothing is lost', async ({ browser }) => {
+    await createMap('Berlin');
     const a = await open(browser);
     await startGame(a, 'Merge', 'pw');
     const b = await open(browser, { wait: 'gate' });
@@ -351,33 +869,39 @@ test('simultaneous edits on two devices are merged, nothing is lost', async ({ b
             addRadiusQuestion();
             _rqSetCenter(_rqQuestions.at(-1), y, 13.4);
         }, lat);
+    const addRadius = (spec) => (page) =>
+        page.evaluate((s) => {
+            radiusAddFromSpec(s);
+            updatePermalink();
+        }, spec);
     await Promise.all([
         addQuestion(52.5)(a),
         addQuestion(52.6)(b),
-        a.evaluate(() => busRouteAdd('U2').then(updatePermalink)),
-        b.evaluate(() => busRouteAdd('U8').then(updatePermalink)),
+        addRadius('52.50000,13.40000,2')(a),
+        addRadius('52.51000,13.41000,3')(b),
     ]);
 
     for (const page of [a, b]) {
         await expect(page.locator('#rqCards .tent-card')).toHaveCount(2);
-        await expect(page.locator('#busRouteList .radius-item')).toHaveCount(2);
+        await expect(page.locator('#radiusList .radius-item')).toHaveCount(2);
         await expect(page.locator('#gameSyncText')).toHaveText('saved');
     }
     const sa = await state(a);
     const sb = await state(b);
     expect(sa.rq.sort()).toEqual(['52.50000,13.40000,1,y', '52.60000,13.40000,1,y']);
     expect(sb.rq.sort()).toEqual(sa.rq.sort());
-    expect(sa.route.sort()).toEqual(['U2', 'U8']);
-    expect(sb.route.sort()).toEqual(['U2', 'U8']);
+    expect(sa.r.sort()).toEqual(['52.50000,13.40000,2', '52.51000,13.41000,3']);
+    expect(sb.r.sort()).toEqual(sa.r.sort());
 
     // … and that is what the server holds
     const token = await a.evaluate(() => apiToken());
     const server = await stack.api('game/state', { headers: { Authorization: `Bearer ${token}` } });
     expect(server.data.state.rq.sort()).toEqual(sa.rq.sort());
-    expect(server.data.state.route.sort()).toEqual(['U2', 'U8']);
+    expect(server.data.state.r.sort()).toEqual(sa.r.sort());
 });
 
 test('only one game at a time', async ({ browser }) => {
+    await createMap('Berlin');
     const a = await open(browser);
     const b = await open(browser);
     await startGame(a, 'First', 'pw');
@@ -391,14 +915,119 @@ test('only one game at a time', async ({ browser }) => {
     expect((await stack.api('status')).data.game.name).toBe('First');
 });
 
-// ── Game: reset without the password ──────────────────────────────────────────
-test('anyone can reset the game by typing its name; players keep their map locally', async ({
+test('a line that cannot be loaded stays part of the game for everyone and can be retried', async ({
     browser,
 }) => {
+    await createMap('Berlin', { route: ['U2', 'U8'] });
+    stack.mock.failRefs.add('U8');
     const a = await open(browser);
-    await addLine(a, 'U2');
+    await startGame(a, 'Wackelig', 'pw');
+
     await expect(lineEntry(a, 'U2')).toContainText('29 stations');
+    await expect(a.locator('#status')).toHaveText(
+        'Line U8 could not be loaded – retry with ↻ in Transit Lines',
+    );
+    await expect(lineEntry(a, 'U8')).toHaveClass(/route-failed/);
+    expect((await line(a, 'U8')).retries).toBe(3);
+    // Not dropped from the game – a hiccup must never delete a line for everyone
+    expect((await state(a)).route.sort()).toEqual(['U2', 'U8']);
+    const token = await a.evaluate(() => apiToken());
+    const server = await stack.api('game/state', { headers: { Authorization: `Bearer ${token}` } });
+    expect(server.data.state.route.sort()).toEqual(['U2', 'U8']);
+
+    stack.mock.failRefs.delete('U8');
+    await lineEntry(a, 'U8').locator('[data-act="retry"]').click();
+    await expect(lineEntry(a, 'U8')).toContainText('3 stations');
+    await expect(stopDots(a)).toHaveCount(32);
+});
+
+test('the map of a running game can be changed; questions stay', async ({ browser }) => {
+    await createMap('Eins', { route: ['U2'] });
+    await createMap('Zwei', { route: ['U8'], layers: ['hospitals'] });
+    const a = await open(browser);
+
+    // The suggested game name follows the chosen map until it is edited
+    await a.getByRole('button', { name: /Start a game/ }).click();
+    const name = dialog(a).locator('input[name="name"]');
+    await expect(name).toHaveValue(/^Eins \d{4}-\d\d-\d\d$/);
+    await dialog(a).locator('select[name="map"]').selectOption({ label: 'Zwei' });
+    await expect(name).toHaveValue(/^Zwei \d{4}-\d\d-\d\d$/);
+    await dialog(a).locator('select[name="map"]').selectOption({ label: 'Eins' });
+    await expect(name).toHaveValue(/^Eins \d{4}-\d\d-\d\d$/);
+    await dialog(a).getByRole('button', { name: 'Cancel' }).click();
+
+    await startGame(a, 'Wechsel', 'pw', { map: 'Eins' });
+    const b = await open(browser, { wait: 'gate' });
+    await joinGame(b, 'pw');
+    await ready(b);
+    await expect(lineEntry(b, 'U2')).toContainText('29 stations');
+    await a.evaluate(() => {
+        radiusAddFromSpec('52.50000,13.40000,2');
+        updatePermalink();
+    });
+    await expect(b.locator('#radiusList .radius-item')).toHaveCount(1);
+
+    await a.getByRole('button', { name: 'Change map …' }).click();
+    await expect(dialog(a)).toContainText('All questions and answers stay');
+    await dialog(a).locator('select[name="map"]').selectOption({ label: 'Zwei' });
+    await dialog(a).getByRole('button', { name: 'Use this map' }).click();
+    await expect(a.locator('#status')).toHaveText('The game now uses the map “Zwei”');
+
+    for (const page of [a, b]) {
+        await expect(lineEntry(page, 'U8')).toContainText('3 stations');
+        await expect(lineEntry(page, 'U2')).toHaveCount(0);
+        await expect(page.locator('#lyr-hospitals')).toBeChecked();
+        await expect(page.locator('#radiusList .radius-item')).toHaveCount(1);
+    }
+    expect(sorted(await state(b))).toMatchObject({
+        route: ['U8'],
+        layers: ['hospitals'],
+        r: ['52.50000,13.40000,2'],
+    });
+    // The saved maps themselves are untouched by a game
+    expect((await savedMaps()).map((m) => m.name)).toEqual(['Eins', 'Zwei']);
+});
+
+test('the "nearest" tools are answered from one data set per kind of POI', async ({ browser }) => {
+    await createMap('Berlin');
+    const page = await open(browser);
+    await startGame(page, 'POI', 'pw');
+
+    await page.evaluate(() => fetchNearestPOIs({ lat: 52.5, lng: 13.4 }));
+    await expect(page.locator('#npResult')).toContainText('Klinik Nord');
+    await expect(page.locator('#npResult')).toContainText('Hauptbahnhof');
+    // One query per kind of POI, for the whole city – none around the point
+    const sets = stack.mock.poiCalls();
+    expect(sets).toHaveLength(11);
+    expect(sets.every((q) => q.includes('(52.11,12.71,52.91,14.14)'))).toBe(true);
+    expect(sets.some((q) => q.includes('around:'))).toBe(false);
+
+    // Another point, another tool: nothing is asked again
+    await page.evaluate(() => fetchNearestPOIs({ lat: 52.41, lng: 13.49 }));
+    await expect(page.locator('#npResult')).toContainText('Klinik Süd');
+    const nearest = await page.evaluate(async () => {
+        const found = await ncFetchForPoint({ lat: 52.5, lng: 13.4 }, ['hospitals', 'museum']);
+        return Object.fromEntries(
+            Object.entries(found).map(([key, list]) => [key, list.map((el) => el.tags.name)]),
+        );
+    });
+    expect(nearest.hospitals).toEqual(['Klinik Nord', 'Klinik Süd']);
+    expect(nearest.museum).toEqual(['Altes Museum']);
+    expect(stack.mock.poiCalls()).toHaveLength(11);
+
+    // A point whose 25 km circle leaves the data sets is asked for directly
+    await page.evaluate(() => fetchNearestPOIs({ lat: 52.4, lng: 12.6 }));
+    await expect(page.locator('#status')).toHaveText('Comparison complete');
+    expect(stack.mock.poiCalls()).toHaveLength(12);
+    expect(stack.mock.poiCalls().at(-1)).toContain('around:25000,52.4,12.6');
+});
+
+// ── Reset without the password ────────────────────────────────────────────────
+test('anyone can reset the game by typing its name; the saved maps stay', async ({ browser }) => {
+    await createMap('Berlin', { route: ['U2'] });
+    const a = await open(browser);
     await startGame(a, 'Berlin Finale', 'secret');
+    await expect(lineEntry(a, 'U2')).toContainText('29 stations');
 
     // A stranger without the password
     const c = await open(browser, { wait: 'gate' });
@@ -419,28 +1048,31 @@ test('anyone can reset the game by typing its name; players keep their map local
     await confirmBtn.click();
 
     await ready(c);
-    await expect(c.locator('#gamePanel')).toContainText('Local map');
+    await expect(c.locator('#gamePanel')).toContainText('No game is running');
     expect((await stack.api('status')).data.game).toBeNull();
     // The stranger never saw the game map
     expect((await state(c)).route).toEqual([]);
 
-    // The player is told, and keeps the map as a local one
+    // The player is told and is back in the lobby
     await expect(dialog(a)).toContainText('The game was reset');
     await dialog(a).getByRole('button', { name: 'OK' }).click();
-    await expect(a.locator('#gamePanel')).toContainText('Local map');
-    await expect(lineEntry(a, 'U2')).toContainText('29 stations');
+    await expect(a.locator('#gamePanel')).toContainText('No game is running');
+    await expect(a.locator('#busRouteList .radius-item')).toHaveCount(0);
     expect(await a.evaluate(() => apiToken())).toBeNull();
 
     // The old game is archived on disk, not destroyed
     const archived = fs.readdirSync(path.join(stack.dataDir, 'archive'));
     expect(archived).toHaveLength(1);
 
-    // A new game can be started right away
+    // The map is still there, and a new game can be started on it right away
+    expect((await savedMaps()).map((m) => m.name)).toEqual(['Berlin']);
     await startGame(a, 'Rematch', 'secret2');
     expect((await stack.api('status')).data.game.name).toBe('Rematch');
+    await expect(lineEntry(a, 'U2')).toContainText('29 stations');
 });
 
 test('the server refuses a reset whose confirmation text is wrong', async ({ browser }) => {
+    await createMap('Berlin');
     const a = await open(browser);
     await startGame(a, 'Exact Name', 'pw');
     const post = (confirm) =>
@@ -454,97 +1086,45 @@ test('the server refuses a reset whose confirmation text is wrong', async ({ bro
     expect((await stack.api('status')).data.game.name).toBe('Exact Name');
 });
 
-test('"use my local map" keeps a visitor out of the game without nagging', async ({ browser }) => {
+test('the lobby shows nothing of a game until it is joined; leaving goes back to the lobby', async ({
+    browser,
+}) => {
+    await createMap('Berlin', { route: ['U2'] });
     const a = await open(browser);
     await startGame(a, 'Private', 'pw');
 
     const c = await open(browser, { wait: 'gate' });
-    await dialog(c).getByRole('button', { name: 'Use my local map' }).click();
+    await dialog(c).getByRole('button', { name: 'Cancel' }).click();
     await ready(c);
     await expect(c.locator('#gamePanel')).toContainText('Game Private is running');
-    // Reload in the same tab: no prompt again, but the join button is there
-    await c.reload();
-    await ready(c);
-    await expect(c.locator('.dlg')).toHaveCount(0);
+    expect(await state(c)).toMatchObject({ city: '', route: [] });
+    await expect(c.locator('summary[data-i18n="sec_radius"]')).toBeHidden();
+
     await c.getByRole('button', { name: 'Join …' }).click();
     await joinGame(c, 'pw');
     await ready(c);
     await expect(c.locator('#gameSyncText')).toHaveText('saved');
-});
+    await expect(lineEntry(c, 'U2')).toContainText('29 stations');
 
-// ── Presets ───────────────────────────────────────────────────────────────────
-test('save a preset, load it on another device, overwrite and delete it', async ({ browser }) => {
-    const a = await open(browser);
-    await addLine(a, 'U2');
+    // Leave: back to the lobby on this device, without a password prompt
+    await c.getByRole('button', { name: 'Leave' }).click();
+    await expect(c.locator('#gamePanel')).toContainText('Game Private is running');
+    await expect(c.locator('#status')).toHaveText('Left the game “Private” on this device');
+    await expect(c.locator('.dlg')).toHaveCount(0);
+    await expect(c.locator('#busRouteList .radius-item')).toHaveCount(0);
+    expect(await c.evaluate(() => apiToken())).toBeNull();
+
+    // The game goes on for the others
+    expect((await stack.api('status')).data.game.name).toBe('Private');
+    await expect(a.locator('#gameSyncText')).toHaveText('saved');
     await expect(lineEntry(a, 'U2')).toContainText('29 stations');
-    await a.evaluate(() => radiusAddFromSpec('52.50000,13.40000,3'));
-
-    await a.getByRole('button', { name: /Save current map as preset/ }).click();
-    await dialog(a).locator('input[name="name"]').fill('Berlin base');
-    await dialog(a).getByRole('button', { name: 'Save preset' }).click();
-    await expect(a.locator('#status')).toHaveText('Preset “Berlin base” saved');
-    await expect(a.locator('#presetSelect option')).toHaveText([
-        '– choose a preset –',
-        'Berlin base',
-    ]);
-
-    // Another device starts empty and loads the preset
-    const b = await open(browser);
-    expect((await state(b)).route).toEqual([]);
-    await b.locator('#presetSelect').selectOption({ label: 'Berlin base' });
-    await b.getByRole('button', { name: 'Load', exact: true }).click();
-    await dialog(b).getByRole('button', { name: 'Load', exact: true }).click();
-    await expect(b.locator('#status')).toHaveText('Preset “Berlin base” loaded');
-    await expect(lineEntry(b, 'U2')).toContainText('29 stations');
-    await expect(b.locator('#radiusList .radius-item')).toHaveCount(1);
-    expect(stack.mock.routeCalls('U2')).toBe(1);
-
-    // Saving under the same name asks before overwriting
-    await a.evaluate(() => clearAllRadii());
-    await a.getByRole('button', { name: /Save current map as preset/ }).click();
-    await dialog(a).locator('input[name="name"]').fill('berlin BASE');
-    await dialog(a).getByRole('button', { name: 'Save preset' }).click();
-    await expect(dialog(a)).toContainText('already exists');
-    await dialog(a).getByRole('button', { name: 'Overwrite' }).click();
-    await expect(a.locator('.dlg')).toHaveCount(0);
-    const list = (await stack.api('presets')).data;
-    expect(list).toHaveLength(1);
-    expect((await stack.api(`presets/${list[0].id}`)).data.state.r).toEqual([]);
-
-    // Delete
-    await a.locator('#presetSelect').selectOption({ label: 'Berlin base' });
-    await a.locator('.preset-box button.danger').click();
-    await dialog(a).getByRole('button', { name: 'Delete preset' }).click();
-    await expect(a.locator('#presetSelect option')).toHaveText(['– no presets yet –']);
-    expect((await stack.api('presets')).data).toEqual([]);
-});
-
-test('loading a preset during a game changes the map for every player', async ({ browser }) => {
-    const a = await open(browser);
-    await addLine(a, 'U2');
-    await expect(lineEntry(a, 'U2')).toContainText('29 stations');
-    await a.getByRole('button', { name: /Save current map as preset/ }).click();
-    await dialog(a).locator('input[name="name"]').fill('With U2');
-    await dialog(a).getByRole('button', { name: 'Save preset' }).click();
-    await expect(a.locator('.dlg')).toHaveCount(0);
-    await a.evaluate(() => clearAllBusRoutes());
-
-    await startGame(a, 'G', 'pw');
-    const b = await open(browser, { wait: 'gate' });
-    await joinGame(b, 'pw');
-    await ready(b);
-    await expect(b.locator('#busRouteList .radius-item')).toHaveCount(0);
-
-    await a.locator('#presetSelect').selectOption({ label: 'With U2' });
-    await a.getByRole('button', { name: 'Load', exact: true }).click();
-    await expect(dialog(a)).toContainText('for everyone in the game');
-    await dialog(a).getByRole('button', { name: 'Load', exact: true }).click();
-    await expect(lineEntry(b, 'U2')).toContainText('29 stations');
 });
 
 // ── Everything in the map state survives a round trip ─────────────────────────
-test('every kind of map content is restored from the saved state', async ({ browser }) => {
-    const full = {
+test('every kind of map content is restored: the setup from a saved map, questions from the game', async ({
+    browser,
+}) => {
+    const setup = {
         city: 'Berlin',
         layers: ['hospitals', 'plz'],
         bnd: ['admin2'],
@@ -554,78 +1134,61 @@ test('every kind of map content is restored from the saved state', async ({ brow
             'd:52.50000,13.30000;52.50000,13.40000;52.55000,13.35000',
         ],
         route: ['U2', 'U8'],
+    };
+    const questions = {
         r: ['52.50000,13.40000,2', '52.51000,13.41000,1,3,i'],
         rq: ['52.52000,13.42000,1.5,y', '52.53000,13.43000,2,n'],
         tent: ['museum,15,km,52.50000,13.40000,0'],
     };
-    const page = await open(browser);
-    await page.evaluate((s) => applyState(normaliseState(s)), full);
-    await ready(page);
+    const none = { r: [], rq: [], tent: [] };
+    await createMap('Voll', setup);
 
-    const sorted = (s) =>
-        Object.fromEntries(
-            Object.entries(s).map(([k, v]) => [k, Array.isArray(v) ? [...v].sort() : v]),
-        );
-    expect(sorted(await state(page))).toEqual(sorted({ v: 1, ...full }));
+    // In the map maker
+    const page = await open(browser, { mode: 'maker' });
+    await pickMap(page, 'Voll');
+    await expect(page.locator('#status')).toHaveText('Map “Voll” opened');
+    expect(sorted(await state(page))).toEqual(sorted({ v: 1, ...setup, ...none }));
     await expect(page.locator('#gzList .radius-item')).toHaveCount(3);
     await expect(page.locator('#gzList')).toContainText('Berlin');
-    await expect(page.locator('#radiusList .radius-item')).toHaveCount(2);
-    await expect(page.locator('#rqCards .tent-card')).toHaveCount(2);
-    await expect(page.locator('#tentacleCards .tent-card')).toHaveCount(1);
     await expect(page.locator('#lyr-hospitals')).toBeChecked();
     await expect(page.locator('#bnd-plz')).toHaveClass(/active/);
     await expect(page.locator('#bnd-admin2')).toHaveClass(/active/);
+    await expect(page.locator('#mapStatus')).toHaveText('Saved on the server');
 
-    // Reload: the same state comes back from localStorage, byte for byte
-    await expect
-        .poll(() =>
-            page.evaluate(() => JSON.parse(localStorage.getItem('hs.localState'))?.gz.length),
-        )
-        .toBe(3);
-    await page.reload();
+    // In a game, with questions on top
+    await switchMode(page, 'play');
+    await startGame(page, 'Alles', 'pw');
+    expect(sorted(await state(page))).toEqual(sorted({ v: 1, ...setup, ...none }));
+    await page.evaluate((q) => applyState({ ...serialiseState(), ...q }), questions);
     await ready(page);
-    expect(sorted(await state(page))).toEqual(sorted({ v: 1, ...full }));
+    await expect(page.locator('#radiusList .radius-item')).toHaveCount(2);
+    await expect(page.locator('#rqCards .tent-card')).toHaveCount(2);
+    await expect(page.locator('#tentacleCards .tent-card')).toHaveCount(1);
+    await expect(page.locator('#gameSyncText')).toHaveText('saved');
 
-    // The share link carries it too and opens as a local map elsewhere
-    const link = await page.evaluate(() => buildPermalink());
-    const other = await open(browser, { url: link.slice(link.indexOf('?')) });
-    expect(sorted(await state(other))).toEqual(sorted({ v: 1, ...full }));
-});
+    // Reload: the same state comes back from the server
+    await reload(page);
+    expect(sorted(await state(page))).toEqual(sorted({ v: 1, ...setup, ...questions }));
+    await expect(page.locator('#rqCards .tent-card')).toHaveCount(2);
 
-// ── Without the server (GitHub Pages, runserver.py) ───────────────────────────
-test('on a plain static host the app still works, without the game features', async ({
-    browser,
-}) => {
-    const host = await startStaticHost();
-    const device = await newDevice(browser, host.url, { directOverpass: true });
-    devices.push(device);
-    const { page } = device;
-    try {
-        await page.goto(host.url + '/');
-        await ready(page);
-        await expect(page.locator('#gameSection')).toBeHidden();
-        expect(await page.evaluate(() => serverAvailable)).toBe(false);
+    // "Remove all questions" leaves the map alone
+    await page.getByRole('button', { name: 'Remove all questions' }).click();
+    await expect(page.locator('#status')).toHaveText('All questions removed');
+    expect(sorted(await state(page))).toEqual(sorted({ v: 1, ...setup, ...none }));
 
-        await addLine(page, 'U2');
-        await expect(lineEntry(page, 'U2')).toContainText('29 stations');
-        await expect(stopDots(page)).toHaveCount(29);
-        expect(device.direct.overpass).toBeGreaterThan(0);
-
-        await page.reload();
-        await ready(page);
-        await expect(lineEntry(page, 'U2')).toContainText('29 stations');
-
-        // The list of rail lines would hit the public Overpass servers here,
-        // so it is only fetched once somebody opens the section
-        const before = device.direct.catalog;
-        await chooseCity(page, 'Berlin');
-        await expect(page.locator('#status')).toContainText('Berlin');
-        expect(device.direct.catalog).toBe(before);
-        await openSection(page, 'sec_busroutes');
-        await expect(lineGroup(page, 'subway').locator('input[data-ref]')).toHaveCount(2);
-        await expect(lineTick(page, 'U2')).toBeChecked();
-        expect(device.direct.catalog).toBe(before + 1);
-    } finally {
-        await host.close();
-    }
+    // The map maker never shows a game's questions, and "Empty the map"
+    // clears the setup but keeps the city
+    await switchMode(page, 'maker');
+    expect(sorted(await state(page))).toEqual(sorted({ v: 1, ...setup, ...none }));
+    await page.getByRole('button', { name: 'Empty the map' }).click();
+    expect(await state(page)).toEqual({
+        v: 1,
+        city: 'Berlin',
+        layers: [],
+        bnd: [],
+        gz: [],
+        route: [],
+        ...none,
+    });
+    await expect(page.locator('#mapStatus')).toHaveText('Unsaved changes');
 });

@@ -6,7 +6,7 @@ mod common;
 use std::{
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
     time::{Duration, Instant},
@@ -524,6 +524,139 @@ async fn failed_background_renewal_keeps_the_entry_and_is_not_repeated_at_once()
     assert_eq!(reply.header("x-cache"), Some("HIT"));
     assert_eq!(reply.text(), RESULT_2);
     assert_eq!(mock.hits(), 8);
+}
+
+fn statuses(reply: &Reply) -> Vec<String> {
+    reply.json()["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| result["status"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn prefetch_fills_the_cache_in_the_background_and_reports_progress() {
+    const SLOW: &str = "[out:json];node(1);out; // slow";
+    const BROKEN: &str = "[out:json];node(2);out; // broken";
+    let repaired = Arc::new(AtomicBool::new(false));
+    let slow_hits = Arc::new(AtomicUsize::new(0));
+    let mock = {
+        let repaired = repaired.clone();
+        let slow_hits = slow_hits.clone();
+        spawn_mock(move |request| match request.form("data").as_deref() {
+            Some(SLOW) => {
+                slow_hits.fetch_add(1, Ordering::SeqCst);
+                MockReply::json(RESULT_2).after(Duration::from_millis(600))
+            }
+            Some(BROKEN) if !repaired.load(Ordering::SeqCst) => MockReply::status(502),
+            _ => MockReply::json(RESULT),
+        })
+        .await
+    };
+    let app = spawn_app(|config| config.overpass_endpoints = vec![mock.interpreter()]).await;
+    assert_eq!(app.overpass(QUERY).await.header("x-cache"), Some("MISS"));
+
+    // Cached already (also when padded), not cached yet, and one that will fail.
+    let padded = format!("\n  {QUERY}\t");
+    let body = json!({ "queries": [QUERY, SLOW, BROKEN, padded] });
+    let started = Instant::now();
+    let reply = app.post_json("/api/overpass/prefetch", &body).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "does not wait"
+    );
+    assert_eq!(statuses(&reply), ["cached", "pending", "pending", "cached"]);
+
+    // Asking again reports progress; the failure is reported once, with its reason.
+    let mut failure = None;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let reply = app.post_json("/api/overpass/prefetch", &body).await;
+        let now = statuses(&reply);
+        if now[2] == "failed" {
+            failure = Some(
+                reply.json()["results"][2]["error"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+        if now[1] == "cached" && failure.is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "prefetch did not settle: {now:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(failure.unwrap().contains("HTTP 502"));
+
+    // The prefetched result is served from the cache, without the upstream.
+    // (Counted per query: the broken one may be retried in the background.)
+    let reply = app.overpass(SLOW).await;
+    assert_eq!(reply.header("x-cache"), Some("HIT"));
+    assert_eq!(reply.text(), RESULT_2);
+    assert_eq!(slow_hits.load(Ordering::SeqCst), 1);
+
+    // Once the upstream is repaired, asking again fetches what failed before.
+    repaired.store(true, Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let reply = app.post_json("/api/overpass/prefetch", &body).await;
+        if statuses(&reply) == ["cached", "cached", "cached", "cached"] {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the repaired query was not fetched"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(app.overpass(BROKEN).await.header("x-cache"), Some("HIT"));
+}
+
+#[tokio::test]
+async fn prefetch_rejects_malformed_requests() {
+    let mock = spawn_mock(|_| MockReply::json(RESULT)).await;
+    let app = spawn_app(|config| config.overpass_endpoints = vec![mock.interpreter()]).await;
+
+    for body in [
+        json!({}),
+        json!({ "queries": "not a list" }),
+        json!({ "queries": [QUERY, ""] }),
+        json!({ "queries": [QUERY, "   \n"] }),
+        json!({ "queries": [1, 2] }),
+        json!({ "queries": vec![QUERY; 257] }),
+    ] {
+        let reply = app.post_json("/api/overpass/prefetch", &body).await;
+        assert!(
+            reply.status == StatusCode::BAD_REQUEST
+                || reply.status == StatusCode::UNPROCESSABLE_ENTITY,
+            "{body}: {}",
+            reply.status
+        );
+        assert!(!reply.error().is_empty());
+    }
+    // A cross-site form cannot start fetches: JSON is required.
+    let reply = send(
+        app.http
+            .post(app.url("/api/overpass/prefetch"))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body("queries=x"),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(mock.hits(), 0, "nothing was fetched");
+
+    // An empty list is fine and does nothing.
+    let reply = app
+        .post_json("/api/overpass/prefetch", &json!({ "queries": [] }))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.json(), json!({ "results": [] }));
 }
 
 #[tokio::test]

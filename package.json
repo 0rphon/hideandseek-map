@@ -4,7 +4,7 @@
   "description": "Interactive map tool for Jet Lag: The Game – Hide & Seek",
   "private": true,
   "scripts": {
-    "start": "python3 runserver.py",
+    "start": "npm run serve",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "serve": "cd server && STATIC_DIR=.. DATA_DIR=${HS_DATA_DIR:-$HOME/.local/share/hideandseek} cargo run",

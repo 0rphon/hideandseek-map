@@ -205,34 +205,34 @@ function ncFindNearest(point, elements) {
     return best ? { el: best, dist: bestDist } : null;
 }
 
-// Fetch elements around a single point for the given keys.
+// Elements within 25 km of a single point for the given keys.
 // Returns a map  key → element-array.
 //
-// Always queries around the point itself instead of reusing layerDataCache:
-// the cache is limited to the city bounding box, so it can miss POIs that are
-// closer to a point near or outside the city edge — which would silently give
-// a wrong "nearest" answer.
+// Never answered from layerDataCache: that is limited to the city bounding
+// box, so it can miss POIs that are closer to a point near the city edge —
+// which would silently give a wrong "nearest" answer. The city's POI data
+// sets (poidata.js) reach 25 km beyond the box and are used when they cover
+// the whole search circle; otherwise Overpass is asked around the point.
 async function ncFetchForPoint(point, keysToFetch) {
-    if (keysToFetch.length === 0) return {};
+    const defs = keysToFetch.map((key) => NC_LAYER_FILTERS[key]).filter(Boolean);
+    if (defs.length === 0) return {};
 
     const r = 25000;
-    const around = `around:${r},${point.lat},${point.lng}`;
-    const lines = [];
-    for (const key of keysToFetch) {
-        const def = NC_LAYER_FILTERS[key];
-        if (!def) continue;
-        for (const f of def.filters) {
+    const filters = defs.flatMap((def) => def.filters);
+    let allElems = await poiAreaAround(filters, point.lat, point.lng, r / 1000);
+    if (!allElems) {
+        const around = `around:${r},${point.lat},${point.lng}`;
+        const lines = [];
+        for (const f of filters) {
             lines.push(`node(${around})${f};`);
             lines.push(`way(${around})${f};`);
             lines.push(`relation(${around})${f};`);
         }
+        const data = await overpassFetch(
+            `[out:json][timeout:60];\n(\n  ${lines.join('\n  ')}\n);\nout center tags;`,
+        );
+        allElems = data.elements ?? [];
     }
-    if (lines.length === 0) return {};
-
-    const data = await overpassFetch(
-        `[out:json][timeout:60];\n(\n  ${lines.join('\n  ')}\n);\nout center tags;`,
-    );
-    const allElems = data.elements ?? [];
 
     const result = {};
     for (const key of keysToFetch) {

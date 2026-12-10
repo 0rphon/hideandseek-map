@@ -21,15 +21,8 @@ function routeCatalogCityChanged() {
     if (key === routeCatalog.key) return;
     routeCatalog = { key, city, state: 'idle', groups: [], error: null };
     routeCatalogRender();
-    routeCatalogLoadIfWanted();
-}
-
-// With the self-hosted server the list is fetched right away – its cache
-// answers at once after the first time. On a static host the query goes to
-// the public Overpass servers, so it waits until the section is opened.
-function routeCatalogLoadIfWanted() {
-    if (!routeCatalog.key || routeCatalog.state !== 'idle') return;
-    if (serverAvailable || routePickerBox().closest('details').open) routeCatalogLoad();
+    // Fetched right away – the server's cache answers at once after the first time
+    routeCatalogLoad();
 }
 
 async function routeCatalogLoad() {
@@ -139,8 +132,10 @@ function routeCatalogSync() {
 }
 
 // ── Ticking and unticking ─────────────────────────────────────────────────────
-// Draw the given lines. A line whose data cannot be fetched stays in the list
-// of drawn lines with a retry button – it is known to exist.
+// Draw the given lines. A line whose data cannot be fetched is tried again
+// when all the others are through (busRouteAutoRetry); if that does not help
+// either it stays in the list of drawn lines with a retry button – it is
+// known to exist.
 async function routeCatalogAdd(refs) {
     const fresh = refs.filter((ref) => !busRouteRefs.has(ref));
     if (!fresh.length) return;
@@ -151,15 +146,15 @@ async function routeCatalogAdd(refs) {
             : tf('rc_status_loading', fresh.length),
         'loading',
     );
-    const jobs = fresh.map((ref) => busRouteAdd(ref, { keepFailed: true }));
+    const jobs = fresh.map((ref) => busRouteAdd(ref, { keepFailed: true, quiet: true }));
     // The lines are part of the map from now on, also while they still load
     updatePermalink();
 
-    const results = await Promise.all(jobs);
-    const loaded = results.filter((r) => r === 'ok').length;
-    const failed = results.some((r) => r !== 'ok' && r !== 'removed');
-    // Failures were already reported line by line (busRouteFetch)
-    if (failed || !loaded) return;
+    await Promise.all(jobs);
+    // Reports what is still failed after the retries
+    if (await busRouteAutoRetry()) return;
+    const loaded = fresh.filter((ref) => busRouteRefs.has(ref)).length;
+    if (!loaded) return; // unticked again while loading
     if (fresh.length === 1) {
         const item = Object.values(busRouteItems).find((i) => i.ref === fresh[0]);
         setStatus(tf('status_route_loaded', fresh[0], item?.variants ?? 1), 'ok');
@@ -190,5 +185,4 @@ routePickerBox().addEventListener('change', routeCatalogOnChange);
 routePickerBox().addEventListener('click', (e) => {
     if (e.target.closest('[data-act="retry"]')) routeCatalogLoad();
 });
-routePickerBox().closest('details').addEventListener('toggle', routeCatalogLoadIfWanted);
 routeCatalogRender();

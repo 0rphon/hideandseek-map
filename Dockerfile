@@ -19,7 +19,7 @@ RUN cargo test --release --locked -- --test-threads=4 \
 FROM scratch
 COPY --from=build /hideandseek-server /hideandseek-server
 # Only what the browser needs – no sources, tests or repository metadata
-COPY index.html style.css og-preview.png /public/
+COPY index.html style.css /public/
 COPY js /public/js
 COPY langs /public/langs
 COPY deploy/robots.txt /public/robots.txt

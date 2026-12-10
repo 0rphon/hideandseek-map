@@ -1,17 +1,16 @@
 'use strict';
 
+// The lookup behind a boundary polygon – also what prefetch.js asks for
+function boundaryReverseParams(latlng, zoom) {
+    return { lat: latlng.lat, lon: latlng.lng, format: 'json', polygon_geojson: 1, zoom };
+}
+
 // ── Shared Nominatim polygon helper ──────────────────────────────────────────
 // Fetches a reverse-geocode polygon for `latlng` at `zoom` and adds it to the
 // map with `style`. Returns { layer, uid } or null on any failure.
 async function nominatimBoundaryLayer(latlng, zoom, style) {
     try {
-        const data = await nominatimFetch('reverse', {
-            lat: latlng.lat,
-            lon: latlng.lng,
-            format: 'json',
-            polygon_geojson: 1,
-            zoom,
-        });
+        const data = await nominatimFetch('reverse', boundaryReverseParams(latlng, zoom));
         if (!data.geojson) return null;
         return {
             layer: L.geoJSON(data.geojson, { style, interactive: false }).addTo(map),

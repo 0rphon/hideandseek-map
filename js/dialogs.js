@@ -11,6 +11,9 @@
 //   bodyHtml     trusted HTML (escape any user text with esc() before passing)
 //   fields       [{ id, label, type = 'text', value = '', placeholder, hint,
 //                   autocomplete }]
+//                type 'select' takes options: [{ value, label }]; onChange
+//                (inputs) is called when the field changes, with all the
+//                dialog's inputs by id
 //   okLabel      text of the primary button (default: OK)
 //   danger       style the primary button as destructive
 //   requireText  the primary button stays disabled until the first field
@@ -66,15 +69,28 @@ function showDialog({
                 lbl.innerHTML = f.label; // trusted, may contain <b>
                 wrap.appendChild(lbl);
             }
-            const input = document.createElement('input');
+            let input;
+            if (f.type === 'select') {
+                input = document.createElement('select');
+                for (const option of f.options ?? []) {
+                    const el = document.createElement('option');
+                    el.value = option.value;
+                    el.textContent = option.label;
+                    input.appendChild(el);
+                }
+                if (f.value !== undefined) input.value = f.value;
+            } else {
+                input = document.createElement('input');
+                input.type = f.type ?? 'text';
+                input.value = f.value ?? '';
+                if (f.placeholder) input.placeholder = f.placeholder;
+                input.autocomplete = f.autocomplete ?? 'off';
+                input.autocapitalize = 'off';
+                input.spellcheck = false;
+            }
             input.className = 'dlg-input';
-            input.type = f.type ?? 'text';
-            input.value = f.value ?? '';
             input.name = f.id;
-            if (f.placeholder) input.placeholder = f.placeholder;
-            input.autocomplete = f.autocomplete ?? 'off';
-            input.autocapitalize = 'off';
-            input.spellcheck = false;
+            if (f.onChange) input.addEventListener('change', () => f.onChange(inputs));
             wrap.appendChild(input);
             if (f.hint) {
                 const hint = document.createElement('span');
@@ -184,7 +200,7 @@ function showDialog({
         _dialogCount++;
         document.body.appendChild(overlay);
         (firstInput ?? okBtn).focus();
-        firstInput?.select();
+        firstInput?.select?.();
     });
 }
 

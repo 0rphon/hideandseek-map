@@ -1,11 +1,15 @@
 # Jet Lag Maps – Hide & Seek
 
 > An interactive map tool for the board game [Jet Lag: The Game – Hide & Seek](https://store.nebula.tv/collections/jetlag/products/hideandseek).
-> Plan your game with live OpenStreetMap data: city boundaries, postal codes, hospitals, train stations, bus lines, and much more – fully printable as A4 PDF. Includes a colour-blind safe palette.
+> Build a map from live OpenStreetMap data – play area, transit lines, postal codes, hospitals, train stations and much more – then play one shared game on it with your group. Printable as A4 PDF. Includes a colour-blind safe palette.
 
-**[▶ Open the live app](https://cniehaus.github.io/hideandseek-map/)**
+This is a **self-hosted** fork of [cniehaus/hideandseek-map](https://github.com/cniehaus/hideandseek-map): the page is served by a small server of its own (`server/`, Rust) that caches all map data, stores the maps and holds the game. It no longer runs as a plain static page – see [Running it](#running-it).
 
-![Preview](og-preview.png)
+## Two modes
+
+**🛠 Map maker** – choose a city, define the play area, pick the transit lines, switch on the layers you want, give the map a name and save it. Saved maps live on the server. Saving also **fetches everything a game on that map can ask for** (see [Game data](#game-data-fetched-when-a-map-is-saved)), so nothing has to be downloaded from a public server in the middle of a game. The map you are working on is kept as a draft in your browser until you save it.
+
+**▶ Play** – the server holds **one game at a time**. Start it on a saved map with a name and a password; everyone who enters the password sees the same map and the same questions, synced live between devices. During a game the question tools are available (radius, radius questions, admin division, same nearest, station name length, tentacles, nearest POIs); the map itself is not edited here – correct it in the map maker and use _Change map …_ to put the running game on the corrected map (all questions stay). Anyone can reset the game without the password by typing its name into a confirmation dialog.
 
 ---
 
@@ -37,6 +41,10 @@ Toggle the **Stadtgrenze / City Boundary** layer to draw the administrative outl
 Draw any bus (or tram) line by number directly on the map. Type a line number such as **305** in the _Bus-Linien_ section and click _Einzeichnen_ – the full route appears as a coloured line. Multiple lines can be shown at once, each with its own colour. Every station of the line is drawn as a dot (hover or tap for its name); the dots can be switched off.
 
 Once a city is chosen, the same section lists **all rail lines of that city** – subway, S-Bahn / light rail, tram, regional and long-distance trains – with a checkbox each (and an _All_ box per group). Tick a line to draw it, untick it to remove it. Buses are not listed (a city has hundreds); type their number instead.
+
+Ticking a whole group downloads many lines at once. Lines that fail are **tried again automatically** once all the others are through (up to three more times); a line that still cannot be loaded stays in the list with a ↻ button and is never silently dropped from the map.
+
+With a play area defined, the parts of a line **outside the play area are drawn grey**, and so are the stations out there.
 
 ### Radius & interval tool
 
@@ -104,17 +112,18 @@ English and German, auto-detected from browser locale. Switch at any time with t
 
 ## Tech Stack
 
-| What             | Library / API                                                       |
-| ---------------- | ------------------------------------------------------------------- |
-| Map rendering    | [Leaflet 1.9](https://leafletjs.com/)                               |
-| Map tiles        | OpenStreetMap, CARTO, Esri, memomaps                                |
-| POI & route data | [Overpass API](https://overpass-api.de/) (with 3-endpoint fallback) |
-| Geocoding        | [Nominatim](https://nominatim.openstreetmap.org/)                   |
-| OSM → GeoJSON    | [osmtogeojson](https://github.com/tyrasd/osmtogeojson)              |
-| Spatial analysis | [Turf.js 6](https://turfjs.org/) (Voronoi + geodesic projection)    |
-| Languages        | Plain JS objects (`langs/de.js`, `langs/en.js`)                     |
+| What             | Library / API                                                        |
+| ---------------- | -------------------------------------------------------------------- |
+| Map rendering    | [Leaflet 1.9](https://leafletjs.com/)                                |
+| Map tiles        | OpenStreetMap, CARTO, Esri, memomaps                                 |
+| POI & route data | [Overpass API](https://overpass-api.de/), through the server's cache |
+| Geocoding        | [Nominatim](https://nominatim.openstreetmap.org/)                    |
+| OSM → GeoJSON    | [osmtogeojson](https://github.com/tyrasd/osmtogeojson)               |
+| Spatial analysis | [Turf.js 6](https://turfjs.org/) (Voronoi + geodesic projection)     |
+| Languages        | Plain JS objects (`langs/de.js`, `langs/en.js`)                      |
+| Server           | Rust ([axum](https://github.com/tokio-rs/axum)), one static binary   |
 
-No build step, no bundler, no framework. Just HTML + CSS + vanilla JS.
+The front end has no build step, no bundler, no framework: HTML + CSS + vanilla JS.
 
 ---
 
@@ -130,27 +139,33 @@ hideandseek-map/
 │   └── en.js           # English translations (LANG_EN object)
 │
 └── js/
-    ├── config.js       # Constants: tile URLs, COLOR_THEMES (default + colorblind), Overpass endpoints
+    ├── config.js       # Constants: tile URLs, COLOR_THEMES (default + colorblind)
     ├── i18n.js         # t(), tf(), switchLang(), applyI18n()
     ├── map.js          # Leaflet map init + setTileLayer()
-    ├── overpass.js     # overpassFetch() – POST with endpoint fallback
+    ├── overpass.js     # overpassFetch() – every query goes through the server's cache
     ├── renderers.js    # renderPLZ(), renderPOIs(), renderWater(), renderCityBoundary()
     ├── layers.js       # LAYER_DEFS (all POI filters) + layer management + recolorActiveLayers()
     ├── city.js         # searchCity() + km/mi unit helpers (stores OSM relation ID)
-    ├── busroutes.js    # Bus/tram route line tool
+    ├── busroutes.js    # Transit lines: drawing, stations, grey outside the play area, retries
+    ├── gamezone.js     # Play area (mask, point test)
+    ├── zoneindex.js    # Fast point-in-play-area test + cutting lines at its border (pure helpers)
+    ├── poidata.js      # POI data sets behind the "nearest" tools
     ├── radius.js       # Radius / interval circle tool (draggable)
     ├── measure.js      # Distance & bearing tool + map click handler (draggable)
     ├── boundarylayers.js # nominatimBoundaryLayer() – fetch + draw OSM boundary polygons
     ├── admin.js        # Administrative division checker (reverse-geocode + level comparison)
     ├── tentacles.js    # Tentacle / Voronoi question tool
-    ├── api.js          # Self-hosted server: apiFetch(), cached Nominatim
+    ├── api.js          # The server: apiFetch(), cached Nominatim
     ├── routestops.js   # Stations along a transit line (pure helpers)
     ├── routecatalog.js # All rail lines of a city: query + grouping (pure helpers)
     ├── routepicker.js  # Pick list of the city's rail lines (checkboxes)
     ├── dialogs.js      # Modal dialogs
     ├── statemerge.js   # Map state shape, comparison, 3-way merge (pure helpers)
-    ├── state.js        # Save / restore the map state, share link
-    ├── game.js         # Shared game, presets, start-up
+    ├── state.js        # Read / apply the map state
+    ├── modes.js        # Map maker / play, start-up
+    ├── maker.js        # Map maker: saved maps, the draft
+    ├── prefetch.js     # Fetch a saved map's game data in advance
+    ├── game.js         # Play: the shared game
     └── ui.js           # Sidebar, print, error popup, style FAB, setColorMode()
 ```
 
@@ -160,62 +175,33 @@ Colour definitions live in **`js/config.js`** inside `COLOR_THEMES`. Both `defau
 
 ---
 
-## Local use, how to run the software on your computer
-
-No install needed.
+## Running it
 
 ```bash
-git clone https://github.com/cniehaus/hideandseek-map.git
-cd hideandseek-map
-```
-
-**Do not open `index.html` directly** (e.g. by double-clicking it). When a page is loaded via `file://`, browsers send requests with `Origin: null`, and external APIs like Nominatim and the Overpass API will reject them — so no data will load.
-
-The easiest way is the bundled dev server (no install required on macOS/Linux):
-
-```bash
-python3 runserver.py
-# → serves http://localhost:5500 and opens it in your browser
-# picks the next free port automatically if 5500 is busy
-```
-
-`npm start` does the same. Any other static file server works too:
-
-```bash
-python3 -m http.server 8080   # → open http://localhost:8080
-npx serve .                   # Node.js
-```
-
----
-
-## Self-hosting (shared games, presets, cached map data)
-
-The app also runs behind a small server (`server/`, Rust) that adds what a static page cannot do:
-
-- **Cache for all OSM lookups.** Every Overpass and Nominatim request goes through the server and is stored on disk. A line or layer is fetched from the public servers once (with retries and endpoint fallback) and is instant afterwards – for every device, also after a reload.
-- **One shared game.** Whoever starts the game picks a name and a password. Everyone who enters the password works on the same map; it is stored on the server and synced live between devices. Edits made at the same time are merged.
-- **Reset without the password.** Anyone who can open the site can reset the running game by typing its name into a confirmation dialog (like deleting a repository on GitHub). The old game is moved to `archive/` in the data directory, not deleted.
-- **Preset maps.** Save the current map (city, game area, transit lines, layers, radii, questions) under a name and load it later or on another device.
-
-Without a game the map is _local_: saved in the browser's `localStorage` only.
-
-```bash
+git clone <this repository> && cd hideandseek-map
 docker compose up -d --build     # → http://<host>:3133
 ```
 
-The data directory (`/mnt/user/hideandseek` by default, override with `HS_DATA_DIR`) must exist and be writable by uid 99 / gid 100. It holds `game.json`, `presets/`, `archive/` and `cache/`.
+The data directory (`/mnt/user/hideandseek` by default, override with `HS_DATA_DIR`) must exist and be writable by uid 99 / gid 100. It holds `game.json`, `presets/` (the saved maps), `archive/` (games that were reset) and `cache/`.
 
 | Variable (`.env`)    | Default                               | Meaning                                                                                                                     |
 | -------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `HS_HOST_PORT`       | `3133`                                | Host port                                                                                                                   |
-| `HS_DATA_DIR`        | `/mnt/user/hideandseek`               | Host directory for game, presets and cache                                                                                  |
+| `HS_DATA_DIR`        | `/mnt/user/hideandseek`               | Host directory for the game, the saved maps and the cache                                                                   |
 | `CACHE_TTL_DAYS`     | `30`                                  | Age after which cached OSM data is renewed (0 = never). Expired data is still served at once and renewed in the background. |
 | `OVERPASS_ENDPOINTS` | overpass-api.de + two mirrors         | Comma-separated Overpass endpoints, tried in order                                                                          |
 | `NOMINATIM_URL`      | `https://nominatim.openstreetmap.org` | Geocoder                                                                                                                    |
 
-There are no user accounts. The password only protects the map of the running game; presets and the reset are open to everyone who can reach the site, so put it behind something you trust (LAN, VPN, a tunnel with access rules) if that matters.
+What the server does:
 
-Run it without Docker for development:
+- **Cache for all OSM lookups.** Every Overpass and Nominatim request goes through the server and is stored on disk. A line or layer is fetched from the public servers once (with retries and fallback between servers) and is instant afterwards – for every device, also after a reload.
+- **Saved maps.** What the map maker stores: city, play area, transit lines, layers.
+- **One shared game**, started on a saved map, protected by a password, synced live. Edits made at the same time on two devices are merged.
+- **Reset without the password.** Anyone who can open the site can reset the running game by typing its name (like deleting a repository on GitHub). The old game is moved to `archive/`, not deleted. Saved maps are not touched.
+
+There are no user accounts. The password only protects the running game; the saved maps and the reset are open to everyone who can reach the site, so put it behind something you trust (LAN, VPN, a tunnel with access rules) if that matters.
+
+For development, run the server without Docker:
 
 ```bash
 npm run serve    # = cd server && STATIC_DIR=.. DATA_DIR=$HOME/.local/share/hideandseek cargo run → http://localhost:8080
@@ -223,11 +209,27 @@ npm run serve    # = cd server && STATIC_DIR=.. DATA_DIR=$HOME/.local/share/hide
 
 The server refuses to start when `DATA_DIR` lies inside `STATIC_DIR`, because everything below `STATIC_DIR` is served to everyone.
 
+### Game data, fetched when a map is saved
+
+Saving a map (and opening a saved one in the map maker) makes the server fetch, in the background, every lookup the tools can make on that map:
+
+- the list of the city's rail lines and every line on the map
+- every POI layer of the 📍 panel and the postal codes, for the city's bounding box
+- one **data set per kind of POI** (hospitals, museums, stations, …) covering the city's bounding box plus 25 km – _Same Nearest_, _Nearest POIs_ and _Tentacles_ are answered from these instead of asking Overpass around every clicked point
+- the stations for the _Station Name Length_ question
+- the admin-level overlays (🗂) and the play area's boundaries, in both languages of the app
+
+The map maker shows the progress (_Fetching game data … 37 / 133_), tries failed data sets again when the rest is through, and offers _Retry_ for what still fails. Fetching continues on the server when the page is closed.
+
+Not covered: the _Admin Division_ checker asks Nominatim about the two points you click (two quick lookups per point, cached afterwards), and map tiles come from the tile servers as usual.
+
+**Large areas.** The data sets are only built for a city whose bounding box is at most 25,000 km² – a metropolitan region. For something like a whole country only the lines and boundaries are prepared (the map maker says so); layers and "nearest" questions are then fetched when they are used, around the clicked point, as upstream does.
+
 ### Tests
 
 ```bash
 npm install && npx playwright install chromium-headless-shell
-npm run test:unit    # state merging + station clustering (Node)
+npm run test:unit    # state merging, station clustering, line list, play-area geometry, POI data sets (Node)
 npm run test:e2e     # real server binary + headless browser, against mock OSM servers
 cd server && cargo test
 ```
@@ -307,8 +309,8 @@ Strings with placeholders use `{0}`, `{1}`, … and are called with `tf('key', v
 ## Data & Privacy
 
 - All geodata comes from [OpenStreetMap](https://www.openstreetmap.org/) (© OpenStreetMap contributors, ODbL).
-- Geocoding requests go to the Nominatim service operated by the OSM Foundation.
-- No user data is stored or transmitted to any server operated by this project.
+- Overpass and Nominatim requests are made by your own server (and cached there), not by the players' browsers; map tiles are loaded by the browser from the tile servers.
+- Saved maps and the game live in the server's data directory. Nothing is sent anywhere else.
 
 ---
 
