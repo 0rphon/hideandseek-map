@@ -526,42 +526,27 @@ test('verdicts are kept between calls and worked out again when a question chang
     assert.ok(!cache.has('x'));
 });
 
-test('a split says how many stations each answer leaves', () => {
+test('the answers a question can get: yes and no, or the places within reach and none', () => {
     const world = makeWorld(41);
     const at = [52.52, 13.4];
-    const radar = E.qeSplit(record('radar:5', { at }), world, world.stations);
-    assert.equal(radar.total, world.stations.length);
-    assert.deepEqual(
-        radar.answers.map((x) => x.a),
-        ['yes', 'no'],
-    );
-    const [yes, no] = radar.answers.map((x) => x.n);
-    // stations on the border count for both answers, nobody is lost
-    assert.ok(yes + no >= radar.total);
-    assert.ok(yes + no <= radar.total * 1.25);
-    assert.ok(yes > 10 && no > 10);
+    const answers = (question) =>
+        E.qeAnswers(question, world, E.qeSeekerRef(question, world)).map((answer) => answer.a);
+    assert.deepEqual(answers(record('radar:5', { at })), ['yes', 'no']);
 
     // the names of the places within reach, then "none"
     const [museum] = world.places.museum.sites;
-    const tent = E.qeSplit(
-        record('tentacles:museum', { at: [museum.lat, museum.lng] }),
-        world,
-        world.stations,
+    const tentacles = record('tentacles:museum', { at: [museum.lat, museum.lng] });
+    const offered = E.qeAnswers(tentacles, world, E.qeSeekerRef(tentacles, world));
+    assert.equal(offered.at(-1).a, 'none');
+    assert.ok(offered.some((x) => x.a === 'p:' + museum.id && x.name === museum.name));
+
+    // The engine says what an answer rules out. What a question would be
+    // worth before it is asked is the seekers' business: nothing here works
+    // that out.
+    assert.deepEqual(
+        Object.keys(E).filter((name) => /split|expected|best|worth/i.test(name)),
+        [],
     );
-    assert.equal(tent.answers.at(-1).a, 'none');
-    assert.ok(tent.answers.some((x) => x.a === 'p:' + museum.id && x.name === museum.name));
-    assert.ok(tent.answers.at(-1).n > world.stations.length * 0.8);
-
-    assert.equal(E.qeSplit(record('photos:tree', { at }), world, world.stations), null);
-    assert.equal(E.qeSplit(record('matching:park', { at }), world, world.stations), null);
-
-    // An even split is worth more than a lopsided one
-    const even = { total: 100, answers: [{ n: 50 }, { n: 50 }] };
-    const lopsided = { total: 100, answers: [{ n: 95 }, { n: 5 }] };
-    const nothing = { total: 100, answers: [{ n: 100 }, { n: 0 }] };
-    assert.equal(E.qeExpectedLeft(even), 50);
-    assert.ok(E.qeExpectedLeft(lopsided) > 90 && E.qeExpectedLeft(lopsided) < 100);
-    assert.equal(E.qeExpectedLeft(nothing), 100);
 });
 
 test('the drawn region is where the answer holds', () => {

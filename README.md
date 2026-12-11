@@ -1,13 +1,13 @@
 # Jet Lag Maps – Hide & Seek
 
-> A phone-first companion for the seekers in [Jet Lag: The Game – Hide & Seek](https://store.nebula.tv/collections/jetlag/products/hideandseek): every question of the game, what each answer would leave of the stations, the shading on the map, the clocks, the curses that touch questions – shared live between the seekers' phones.
+> A phone-first companion for the seekers in [Jet Lag: The Game – Hide & Seek](https://store.nebula.tv/collections/jetlag/products/hideandseek): every question of the game, the shading on the map, the stations that are still possible, the clocks, the curses that touch questions – shared live between the seekers' phones. It stands in for the paper map and the pen, and for nothing else: what to ask, and where from, is for the seekers to work out.
 
 This is a **self-hosted** fork of [cniehaus/hideandseek-map](https://github.com/cniehaus/hideandseek-map). The page is served by a small server of its own (`server/`, Rust) that caches all map data, stores the maps and holds the game – see [Running it](#running-it). Of the original, the idea and the transit-line loading remain; the question tools and the interface were rebuilt for playing on a phone.
 
 You need the game itself to play: the app knows the names of the questions and what each costs, not the rulebook.
 
 <p>
-  <img src="docs/picker.jpg" width="195" alt="The picker: every question of a category with what each answer would leave" />
+  <img src="docs/picker.jpg" width="195" alt="The picker: every question of a category" />
   <img src="docs/answer.jpg" width="195" alt="A question waiting for the hider's answer, with the answer clock" />
   <img src="docs/map.jpg" width="195" alt="The map after four answers: what is ruled out is shaded, the stations that are left stand out" />
   <img src="docs/stations.jpg" width="195" alt="The list of the stations that are still possible" />
@@ -23,14 +23,14 @@ The screen is the map. Two chips at the top say how many **stations are still po
 
 ### Asking a question
 
-1. **Ask a question** opens the picker: the categories of the game size, and under each its questions. For every question the map can work out, the row shows **what each answer would leave** from where you are – _Yes 5 · No 4_ – and the most even split of the category is marked ★. Questions that would tell nothing new say so. What was asked before says how often (asking again costs the hider's cards again).
+1. **Ask a question** opens the picker: the categories of the game size, and under each its questions, with your own side of each – your nearest museum, how far you are from the coast. What was asked before says how often (asking again costs the hider's cards again). The picker does not say which question is worth asking, and nothing is worked out before the answer is in: that is the game.
 2. Tap one: its card is on the map, with the sentence, what it is measured to (_Your nearest: Museum für Naturkunde (1.2 km)_), the outline of what it asks about, the cards the hider draws and the time they have.
 3. **Ask** copies the text for the hider – the sentence plus what they need to answer it (your nearest place, your distance, the places within reach) – and starts the answer clock.
 4. Tap the hider's **answer**. Stations that cannot be it are ruled out, the part of the map where the hider cannot be is shaded, and a line tells how many are left. _Veto_, _Randomize_ (draws another question of the category for you) and _Can't answer_ are answers too.
 
 Where the seekers are is the phone's location, or a **pin** you put on the map or on a station – also to try out "what if we asked from there". A location that is minutes old (underground) is called that.
 
-Everything asked is on the **Questions** page: an answer can be corrected, a question hidden on the map or deleted (that asks first). If the answers contradict each other – no station fits them all – the app says so instead of showing an empty map.
+Everything asked is on the **Questions** page: an answer can be corrected, a question hidden on the map or deleted (that asks first). On the map an answered question is the line it cut the map with and the shading behind it; **Go to it** brings the map to one and shows where it was asked from – its number, and for a thermometer the way travelled – until you tap the map. If the answers contradict each other – no station fits them all – the app says so instead of showing an empty map.
 
 ### The questions
 
@@ -51,17 +51,17 @@ Distances are the rulebook's miles, with kilometres beside them.
 
 ### Stations
 
-The **Stations** page lists what is still possible and what is ruled out, with the question that did it; search by name or line. A tap on a station – in the list or on the map – shows its lines, its hiding zone and its exact coordinates, and lets you **rule it out by hand**, put it back, or say **"we are here"** to ask the next question from it.
+The **Stations** page lists what is still possible and what is ruled out, with the question that did it; search by name or line. A tap on a station – in the list or on the map – shows its lines, its hiding zone and its exact coordinates, and lets you **rule it out by hand**, put it back, or say **"we are here"** to ask the next question from it. Tap beside the popup and it is out of the way while the hiding zone stays on the map; a second tap puts that away too.
 
 ### Places
 
 Half the questions compare distances to places, and what counts as a museum or a park comes from OpenStreetMap – which will not always agree with the maps app in your hand. On the **More** page every kind can be shown on the map and listed. A place can be marked **"doesn't count"**, and a **missing place added** with a tap on the map; both are part of the game, apply to every question (also those already answered) and reach every seeker.
 
-### The round, dice and curses
+### The round and curses
 
 The **Game** page runs the round: the hiding period of the game size, then the hider's clock. The clock stands still while an answer is overdue and while you pause it by hand; _Found!_ stops it, the hider's time bonus is added, and the result is kept in a table of the rounds played. A new round starts with nothing asked – the corrected places stay.
 
-There is a die, and the curses that change what may be asked: questions or whole categories that are blocked (they are greyed out in the picker and cannot be asked), a category that is blocked at random and rolled again after every question, and questions that cost a card more for a while.
+The curses that change what may be asked are kept track of: questions or whole categories that are blocked (they are greyed out in the picker and cannot be asked), the category your die blocked – you are reminded to roll again after every question – and questions that cost a card more for a while. The dice are your own; the app has none.
 
 ### Hiders
 
@@ -158,7 +158,7 @@ cd server && cargo test
 
 The front end has no build step, no bundler, no framework: HTML + CSS + plain scripts.
 
-**The question engine** (`js/qengine.js`, pure functions, tested in Node) answers three things for any question: what the seekers' side of it is (their nearest museum, their division), which answers a hider at a given station could give, and the region of the map an answer leaves. The first two rule out stations and produce the previews of the picker; the third is what gets shaded. Distances are geodesic; nearest-place lookups go through a spatial index, so a preview over a few thousand stations and places takes milliseconds.
+**The question engine** (`js/qengine.js`, pure functions, tested in Node) answers three things for any question: what the seekers' side of it is (their nearest museum, their division), which answers a hider at a given station could give, and the region of the map an answer leaves. The first two rule out stations; the third is what gets shaded. Distances are geodesic; nearest-place lookups go through a spatial index, so working an answer out over a few thousand stations and places takes milliseconds.
 
 **Drawing.** A city's rail network is a lot of geometry – Berlin's 49 lines arrive as 11,666 ways with 102,379 points and 1,340 stations. Lines, stations, the play area, the shading and the marks of the questions are painted on two **canvas layers** (`js/mapcanvas.js`, `js/qpaint.js`): geometry is prepared once per zoom level, only what is in view is painted, and while the map moves the finished picture is shifted and scaled. A canvas takes no clicks, so `js/busroutes.js` works out itself which station or line is under the finger.
 
@@ -174,7 +174,7 @@ js/
   qgame.js              the questions of the running game, verdicts per station
   qui.js                picker, the card on the map, answers, the Questions page
   qpaint.js             shading, outlines and marks on the canvas
-  round.js              the round's clock, results, die, curses
+  round.js              the round's clock, results, curses
   stations.js           the Stations page and the station popup
   places.js             the places of the map and the players' corrections
   divisions.js          which OSM level is which division

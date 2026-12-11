@@ -1,7 +1,7 @@
 'use strict';
 
 // Browser tests of what goes on around the questions: the clock of a round,
-// the results of the rounds played, the die, and the curses that change what
+// the results of the rounds played, and the curses that change what
 // may be asked.
 
 const {
@@ -188,18 +188,17 @@ test('seeking can start right away; a round can be thrown away without a result'
     await expect(clock(page)).toHaveText('⏱ Round');
 });
 
-// ══ Dice and curses ═══════════════════════════════════════════════════════════
-test('curses block questions and categories (Drained Brain); the die rolls', async ({
+// ══ Curses ════════════════════════════════════════════════════════════════════
+test("curses block questions and categories (Drained Brain); the dice are the players' own", async ({
     browser,
 }) => {
     const page = await startNetworkGame(browser);
     await pin(page, STATIONS.Mitte, 'Mitte');
     await tab(page, 'game');
-    await expect(cards(page).locator('.die')).toHaveText('–');
-    await cards(page)
-        .getByRole('button', { name: /Roll a die/ })
-        .click();
-    await expect(cards(page).locator('.die')).toHaveText(/^[1-6]$/);
+    // Nothing here rolls a die: the players have real ones
+    await expect(cards(page).locator('h2')).toHaveText('Curses');
+    await expect(cards(page)).not.toContainText(/🎲|\bdie\b|dice/i);
+    await expect(cards(page).locator('[data-act="rd-die"], .die')).toHaveCount(0);
 
     // Drained Brain: the picker turns into a list to tick off
     await cards(page)
@@ -240,8 +239,7 @@ test('curses block questions and categories (Drained Brain); the die rolls', asy
     await pickRow(page, 'radar:3').click();
     await expect(status(page)).toHaveText('A curse blocks this question.');
     await expect(hud(page).locator('.hud-card')).toHaveCount(0);
-    // … the best split is never a blocked question
-    await expect(pickRow(page, 'radar:5')).toContainText('★ best split');
+    // … the others can
     await pickRow(page, 'radar:5').click();
     await expect(hud(page).locator('.hud-card')).toBeVisible();
     await hud(page).locator('[data-act="q-cancel"]').click();
@@ -289,7 +287,9 @@ test('Overflowing Chalice makes the next three questions dearer; Spotty Memory b
     await expect(card.locator('.hud-cost')).toHaveText('Hider draws 2, keeps 1 · 5 min to answer');
     await card.locator('[data-act="q-cancel"]').click();
 
-    // Spotty Memory: one category, rolled
+    // Spotty Memory: a die blocks one category, and is rolled again after
+    // every question. It is the seekers' die: they say what came up, the app
+    // keeps note of it and rolls nothing itself.
     const blocked = async () => {
         const ban = (await state(page)).ban;
         expect(ban).toContain('spotty');
@@ -298,35 +298,62 @@ test('Overflowing Chalice makes the next three questions dearer; Spotty Memory b
         expect(ban).toHaveLength(2);
         return cats[0].slice(4);
     };
-    const CATEGORY = '(Matching|Measuring|Thermometer|Radar|Tentacles|Photos)';
+    const choice = cards(page).locator('.spotty');
     await tab(page, 'game');
     await cards(page)
-        .getByRole('button', { name: 'Spotty Memory: roll the blocked category' })
+        .getByRole('button', { name: 'Spotty Memory: block the category you rolled …' })
         .click();
-    await expect(status(page)).toHaveText(new RegExp(`^Spotty Memory now blocks ${CATEGORY}\\.$`));
-    const first = await blocked();
+    await expect(choice).toContainText('Roll your die. Which category did it pick?');
+    await expect(choice.locator('button')).toHaveText([
+        /Matching/,
+        /Measuring/,
+        /Thermometer/,
+        /Radar/,
+        /Tentacles/,
+        /Photos/,
+    ]);
+    // (asking which one blocks nothing yet)
+    expect((await state(page)).ban).toEqual([]);
+    await choice.locator('[data-cat="thermometer"]').click();
+    await expect(status(page)).toHaveText('Spotty Memory now blocks Thermometer.');
+    expect(await blocked()).toBe('thermometer');
+    await expect(choice).toHaveCount(0);
     await expect(cards(page).locator('.item')).toHaveCount(1);
     await expect(cards(page).locator('.item')).toContainText(
-        '(Spotty Memory – rolled again after every question)',
+        'All of Thermometer (Spotty Memory – roll again after every question)',
     );
-    await expect(
-        cards(page).getByRole('button', { name: 'Spotty Memory: roll again' }),
-    ).toBeVisible();
     // the picker shows it
     await page.evaluate(() => qAskOpen());
-    await expect(page.locator(`#qCats [data-cat="${first}"]`)).toContainText('🚫');
+    await expect(page.locator('#qCats [data-cat="thermometer"]')).toContainText('🚫');
 
-    // After a question it is rolled again, and the seekers are told
-    const key = first === 'radar' ? 'matching:museum' : 'radar:1';
-    await compose(page, key);
+    // After a question the seekers are reminded to roll again. What is
+    // blocked stays as it is until they say what the die shows now.
+    await compose(page, 'radar:1');
     await card.locator('[data-act="q-ask"]').click();
     await expect(status(page)).toHaveText(
-        new RegExp(
-            `^Question copied – send it to the hider\\. Spotty Memory now blocks ${CATEGORY}\\.$`,
-        ),
+        'Question copied – send it to the hider. Spotty Memory: roll again for the blocked category.',
     );
-    await blocked();
+    expect(await blocked()).toBe('thermometer');
     await answer(page, 'yes');
+    await tab(page, 'game');
+    const again = cards(page).getByRole('button', {
+        name: 'Spotty Memory: rolled again – change the category …',
+    });
+    await again.click();
+    await expect(choice).toBeVisible();
+    // … the button puts the choice away again, too
+    await again.click();
+    await expect(choice).toHaveCount(0);
+    expect(await blocked()).toBe('thermometer');
+    await again.click();
+    await choice.locator('[data-cat="photos"]').click();
+    await expect(status(page)).toHaveText('Spotty Memory now blocks Photos.');
+    expect(await blocked()).toBe('photos');
+    await expect(cards(page).locator('.item')).toHaveCount(1);
+    // the same category may come up again
+    await again.click();
+    await choice.locator('[data-cat="photos"]').click();
+    expect(await blocked()).toBe('photos');
 
     // Lifting the blocked category ends the curse
     await tab(page, 'game');
@@ -334,7 +361,7 @@ test('Overflowing Chalice makes the next three questions dearer; Spotty Memory b
     await expect(cards(page).locator('.item')).toHaveCount(0);
     expect((await state(page)).ban).toEqual([]);
     await expect(
-        cards(page).getByRole('button', { name: 'Spotty Memory: roll the blocked category' }),
+        cards(page).getByRole('button', { name: 'Spotty Memory: block the category you rolled …' }),
     ).toBeVisible();
     await synced(page);
     expect((await serverState(page)).ban).toEqual([]);

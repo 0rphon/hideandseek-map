@@ -1,6 +1,6 @@
 'use strict';
 
-// ── The round: its clock, the results, dice and curses ────────────────────────
+// ── The round: its clock, the results and the curses ──────────────────────────
 // A round is one hider's run. Its clock is part of the saved game, so every
 // seeker's phone shows the same time:
 //   hiding period → seeking → found
@@ -67,7 +67,8 @@ const ROUND_ICONS = { none: '⏱', hiding: '🙈', seeking: '⏱', paused: '⏸'
 // ── Curses that change what can be asked ──────────────────────────────────────
 // Kept in the game's `ban` list next to the blocked questions:
 //   'cat:photos'  a whole category is blocked
-//   'spotty'      … by Spotty Memory: rolled again after every question
+//   'spotty'      … by Spotty Memory: the seekers roll for it again after
+//                 every question
 //   'chalice:2'   Overflowing Chalice: one more card for the next 2 questions
 function chaliceLeft() {
     for (const entry of qBan) {
@@ -87,24 +88,24 @@ function roundCategories() {
     return Q_CATEGORY_KEYS.filter((cat) => Q_CATEGORIES[cat].sizes.includes(gameSize));
 }
 
-// Block one category at random (in place of the one blocked before)
-function spottyRoll() {
-    const cats = roundCategories();
-    const cat = cats[Math.floor(Math.random() * cats.length)];
+// Spotty Memory: a die decides which category is blocked, and decides again
+// after every question. The die is the players' own – nothing is rolled here;
+// the seekers say what came up (in place of the category blocked before).
+let _spottyChoosing = false; // the categories are on offer on the Game page
+
+function spottySet(cat) {
     for (const entry of [...qBan]) {
         if (entry.startsWith('cat:')) qBan.delete(entry);
     }
     qBan.add('spotty');
     qBan.add('cat:' + cat);
-    return cat;
 }
 
 // A question was asked: what the curses do now. → text to tell the seekers
 function cursesAfterAsk() {
     const left = chaliceLeft();
     if (left > 0) chaliceSet(left - 1);
-    if (!qBan.has('spotty')) return '';
-    return tf('status_spotty', qCatName(spottyRoll()));
+    return qBan.has('spotty') ? t('status_spotty_again') : '';
 }
 
 function banLabel(entry) {
@@ -114,8 +115,6 @@ function banLabel(entry) {
 }
 
 // ── Drawing ───────────────────────────────────────────────────────────────────
-let _dieResult = null;
-
 function roundCardHtml() {
     const rd = qRoundRec ?? {};
     const now = Date.now();
@@ -220,13 +219,22 @@ function cursesHtml() {
     }
     return `
         <h2>${esc(t('sec_cards'))}</h2>
-        <div class="row">
-            <button type="button" class="ghost grow" data-act="rd-die">🎲 ${esc(t('btn_die'))}</button>
-            <span class="die">${_dieResult ?? '–'}</span>
-        </div>
         <p class="hint">${esc(t('curses_hint'))}</p>
         <button type="button" class="ghost wide" data-act="rd-drained">${esc(t('btn_curse_drained'))}</button>
-        <button type="button" class="ghost wide" data-act="rd-spotty">${esc(t(spotty ? 'btn_curse_spotty_again' : 'btn_curse_spotty'))}</button>
+        <button type="button" class="ghost wide${_spottyChoosing ? ' active' : ''}" data-act="rd-spotty">${esc(t(spotty ? 'btn_curse_spotty_again' : 'btn_curse_spotty'))}</button>
+        ${
+            _spottyChoosing
+                ? `<div class="spotty">
+            <p class="hint">${esc(t('curses_spotty_choose'))}</p>
+            <div class="spotty-cats">${roundCategories()
+                .map(
+                    (cat) =>
+                        `<button type="button" class="ghost" data-act="rd-spotty-set" data-cat="${cat}">${Q_CATEGORIES[cat].icon} ${esc(qCatName(cat))}</button>`,
+                )
+                .join('')}</div>
+        </div>`
+                : ''
+        }
         <button type="button" class="ghost wide" data-act="rd-chalice">${esc(t('btn_curse_chalice'))}</button>
         <div class="items">${rows.join('')}</div>`;
 }
@@ -340,14 +348,17 @@ document.addEventListener('click', async (e) => {
             qChanged();
             return roundRender();
         }
-        case 'rd-die':
-            _dieResult = 1 + Math.floor(Math.random() * 6);
-            return roundRender();
         case 'rd-drained':
             qBanMode = true;
             return showTab('ask');
-        case 'rd-spotty': {
-            const cat = spottyRoll();
+        case 'rd-spotty':
+            _spottyChoosing = !_spottyChoosing;
+            return roundRender();
+        case 'rd-spotty-set': {
+            const cat = button.dataset.cat;
+            if (!roundCategories().includes(cat)) return;
+            _spottyChoosing = false;
+            spottySet(cat);
             qChanged();
             return setStatus(tf('status_spotty', qCatName(cat)), 'ok');
         }

@@ -714,11 +714,6 @@ body.sheet-open #hud {
     font-weight: 650;
 }
 
-.answer small {
-    color: var(--muted);
-    font-weight: 400;
-}
-
 .answers.many .answer {
     flex-direction: row;
     justify-content: space-between;
@@ -736,63 +731,6 @@ body.sheet-open #hud {
     display: block;
     height: 100%;
     background: var(--cat);
-}
-
-/* What a question would tell: how many stations each answer leaves */
-.split-bar {
-    display: flex;
-    gap: 2px;
-    height: 8px;
-    border-radius: 4px;
-    overflow: hidden;
-}
-
-.split-bar .s0,
-.split-text .k0::before {
-    background: #58a6ff;
-}
-
-.split-bar .s1,
-.split-text .k1::before {
-    background: #d29922;
-}
-
-.split-bar .s2,
-.split-text .k2::before {
-    background: #a371f7;
-}
-
-.split-bar .s3,
-.split-text .k3::before {
-    background: #3fb950;
-}
-
-.split-text {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 14px;
-    margin-top: 4px;
-    color: var(--muted);
-    font-size: 13px;
-}
-
-.split-text span::before {
-    content: '';
-    display: inline-block;
-    width: 8px;
-    height: 8px;
-    margin-right: 5px;
-    border-radius: 50%;
-}
-
-.split-text b {
-    color: var(--text);
-}
-
-.split.dull {
-    color: var(--muted);
-    font-size: 13px;
-    font-style: italic;
 }
 
 /* ── The panel ───────────────────────────────────────────────────────────── */
@@ -1232,15 +1170,12 @@ body:not(.mode-maker) #busRouteList [data-act='remove'] {
     text-align: center;
 }
 
-.die {
+/* Spotty Memory: the category the seekers' die came up with */
+.spotty-cats {
     display: grid;
-    place-items: center;
-    width: 48px;
-    height: 48px;
-    border: 2px solid var(--border);
-    border-radius: 10px;
-    font-size: 24px;
-    font-weight: 700;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 8px;
 }
 
 /* ── Questions ───────────────────────────────────────────────────────────── */
@@ -1368,11 +1303,6 @@ body:not(.mode-maker) #busRouteList [data-act='remove'] {
     color: var(--muted);
     font-size: 12px;
     white-space: nowrap;
-}
-
-.badge.best {
-    background: rgba(63, 185, 80, 0.2);
-    color: var(--green);
 }
 
 /* ── Stations ────────────────────────────────────────────────────────────── */

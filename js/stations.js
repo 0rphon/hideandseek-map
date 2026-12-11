@@ -10,7 +10,10 @@
 //   out: ruled out;  by: id of the question that did it, or 'manual'
 let stationList = [];
 let stationIndex = geoPointIndex([]);
-// The station whose popup is open – its hiding zone is drawn (qpaint.js)
+// The station that is being looked at – its hiding zone is drawn (qpaint.js).
+// A tap on a station picks it and opens its popup. The popup covers a good
+// part of the zone on a phone, so putting the popup away leaves the zone on
+// the map; the next tap beside it puts that away as well.
 let stationSelected = null;
 
 // The lines or the play area changed. Several changes usually arrive in one
@@ -137,9 +140,13 @@ function stationPopupRefresh() {
 }
 
 map.on('popupclose', (e) => {
-    if (e.popup !== routePopup) return;
-    routePopup._hsStop = null;
-    stationSelect(null);
+    if (e.popup === routePopup) routePopup._hsStop = null; // the zone stays
+});
+
+// A tap on the map. With the station's popup open it only closes the popup
+// (Leaflet does that, after this); without, the station is let go of.
+map.on('preclick', () => {
+    if (!routePopup._hsStop || !map.hasLayer(routePopup)) stationSelect(null);
 });
 
 function stationShow(station) {
@@ -161,6 +168,7 @@ document.addEventListener('click', (e) => {
         qSetOut(station, station.by !== 'manual');
     } else if (button.dataset.act === 'st-here') {
         map.closePopup();
+        stationSelect(null);
         qSetPin(station.lat, station.lng, stationName(station));
     } else if (button.dataset.act === 'st-show') {
         stationShow(station);

@@ -3,8 +3,10 @@
 // ── Asking, answering and looking back at questions ───────────────────────────
 // How a question goes:
 //   1. "Ask a question" opens the picker: every question of the game by
-//      category, each with what it would tell right now – how many of the
-//      stations that are still possible remain for each answer.
+//      category, each with the seekers' own side of it (their nearest museum,
+//      their distance to the coast). Which one to ask is up to the seekers:
+//      the app is their map and pen, it does not say what a question is
+//      worth.
 //   2. A tap on one closes the panel and puts a card on the map: the sentence
 //      to send, where the seekers are, what their own side of the comparison
 //      is (their nearest museum, their distance to the coast) and the shape
@@ -26,6 +28,9 @@ let qDraft = null;
 let qPin = null;
 let qPinPicking = false; // the next tap on the map sets the pin
 let qLogOpen = null; // id of the log entry that shows its buttons
+// The answered question picked out with "Go to it": the map shows where it
+// was asked from. All others are on the map as their outline alone.
+let qMarked = null;
 let _qAnnounce = null; // { before } – say what the answer just given did
 
 // ── Where the seekers are ─────────────────────────────────────────────────────
@@ -244,65 +249,6 @@ function qCostText(def) {
     return `${text} · ${tf('q_time', qAnswerMinutes(def, gameSize))}`;
 }
 
-// ── What a question would tell ────────────────────────────────────────────────
-// Kept until the verdicts change (qStamp): the picker shows a whole category
-const _qSplits = new Map();
-let _qSplitStamp = -1;
-
-function qSplitKey(record) {
-    return JSON.stringify([
-        record.k,
-        record.at?.map((v) => +v.toFixed(4)),
-        record.from,
-        record.m,
-        record.line,
-        record.len,
-    ]);
-}
-
-// → the split, null when there is none, undefined when not worked out yet
-function qSplitKnown(record) {
-    if (_qSplitStamp !== qStamp) {
-        _qSplits.clear();
-        _qSplitStamp = qStamp;
-    }
-    return _qSplits.get(qSplitKey(record));
-}
-
-function qSplitNow(record) {
-    let split = qSplitKnown(record);
-    if (split === undefined) {
-        split = qeSplit(record, qWorld(), qCandidates());
-        _qSplits.set(qSplitKey(record), split);
-    }
-    return split;
-}
-
-// A split tells nothing when every answer leaves all the stations
-const qSplitDull = (split) => qeExpectedLeft(split) > split.total - 0.5;
-
-function qSplitHtml(record, split, ref) {
-    if (!split || !split.total) return '';
-    if (qSplitDull(split)) return `<div class="split dull">${esc(t('q_split_nothing'))}</div>`;
-    const answers = split.answers.filter((answer) => answer.n > 0);
-    const bar = answers
-        .map((answer, i) => `<span class="s${i % 4}" style="flex:${answer.n}"></span>`)
-        .join('');
-    let text;
-    if (split.answers.length <= 3) {
-        text = split.answers
-            .map(
-                (answer, i) =>
-                    `<span class="k${i % 4}">${esc(qAnswerLabel(answer.a, record, ref))} <b>${answer.n}</b></span>`,
-            )
-            .join('');
-    } else {
-        const left = Math.round(qeExpectedLeft(split));
-        text = `<span>${esc(tf('q_split_avg', left, split.total))}</span>`;
-    }
-    return `<div class="split"><div class="split-bar">${bar}</div><div class="split-text">${text}</div></div>`;
-}
-
 // ── A question that is not asked yet ──────────────────────────────────────────
 // The record it would become, from where the seekers are now.
 // extra: { m, line, st } what was entered for it
@@ -357,6 +303,7 @@ function qDraftOpen(key, { random = false } = {}) {
     if (!def || !inGame()) return;
     qDraft = { k: key, random };
     qPinPicking = false;
+    qMarked = null;
     qEnsureData(def);
     closeSheetForMap();
     qRenderAll();
@@ -602,8 +549,7 @@ function qComposerHtml() {
         const refHtml = qRefHtml(record, def, ref);
         body = `
             ${refHtml ? `<div class="hud-ref">${refHtml}</div>` : ''}
-            ${qProblemHtml(qProblem(record, def, ref))}
-            ${qSplitHtml(record, ref.ok ? qSplitNow(record) : null, ref)}`;
+            ${qProblemHtml(qProblem(record, def, ref))}`;
     }
     return `
         <div class="hud-card" style="--cat:${Q_COLORS[def.cat]}">
@@ -637,19 +583,16 @@ const qTimerOver = (record) =>
     Date.now() > record.t0 + qAnswerMinutes(qDef(record.k), gameSize) * 60000;
 
 // The answers a question can get, as buttons. current: the one that is set.
-function qAnswerButtons(record, { current = null, counts = true } = {}) {
+function qAnswerButtons(record, current = null) {
     const world = qWorld();
     const ref = qeSeekerRef(record, world);
-    const split = counts && ref.ok ? qSplitNow(record) : null;
-    const buttons = qeAnswers(record, world, ref).map((answer) => {
-        const n = split?.answers.find((entry) => entry.a === answer.a)?.n;
-        return `
+    const buttons = qeAnswers(record, world, ref).map(
+        (answer) => `
             <button type="button" class="answer${answer.a === current ? ' active' : ''}" data-act="q-answer"
                 data-id="${esc(record.id)}" data-a="${esc(answer.a)}" data-name="${esc(answer.name ?? '')}">
                 <span>${esc(qAnswerLabel(answer.a, record, ref))}</span>
-                ${n === undefined ? '' : `<small>${esc(tf('q_leaves', n))}</small>`}
-            </button>`;
-    });
+            </button>`,
+    );
     if (qDef(record.k).type === 'tent') {
         buttons.push(`
             <button type="button" class="answer${current === 'p:?' ? ' active' : ''}" data-act="q-other" data-id="${esc(record.id)}">
@@ -697,8 +640,6 @@ function qTravelHtml(record) {
     const need = qMetres(record);
     const gone = pos ? geoDist(...record.from, pos.lat, pos.lng) : 0;
     const there = pos && gone >= need - 1;
-    const live = pos ? { ...record, at: qPoint(pos) } : null;
-    const ref = live ? qeSeekerRef(live, qWorld()) : null;
     const asked = qAsked();
     const id = esc(record.id);
     let note = '';
@@ -714,7 +655,6 @@ function qTravelHtml(record) {
             <div class="hud-ref">${tf('q_thermo_gone', `<b>${esc(fmtDist(gone))}</b>`, esc(fmtDist(need)))}</div>
             <div class="progress"><span style="width:${Math.min(100, Math.round((gone / need) * 100))}%"></span></div>
             ${qWhereHtml()}
-            ${ref?.ok && there ? qSplitHtml(live, qSplitNow(live), ref) : ''}
             ${note ? `<div class="hud-note need">${esc(note)}</div>` : ''}
             <div class="hud-foot">
                 <span class="hud-cost">${esc(qCostText(def))}</span>
@@ -783,13 +723,13 @@ function qLogItemHtml(record) {
                 ${refHtml ? `<div class="hud-ref">${refHtml}</div>` : ''}
                 ${qProblemHtml(qProblem(record, def, ref))}
                 <div class="hud-label">${esc(t('q_change_label'))}</div>
-                ${qAnswerButtons(record, { current: record.a, counts: false })}
+                ${qAnswerButtons(record, record.a)}
                 <div class="hud-more">
                     ${silent('veto', 'btn_q_veto')}
                     ${def.cat === 'photos' ? '' : silent('cannot', 'btn_q_cannot')}
                 </div>
                 <div class="hud-more">
-                    ${record.at ? `<button type="button" class="ghost small" data-act="q-show" data-id="${id}">${esc(t('btn_q_show'))}</button>` : ''}
+                    ${record.at ? `<button type="button" class="ghost small${qMarked === record.id ? ' active' : ''}" data-act="q-show" data-id="${id}">${esc(t('btn_q_show'))}</button>` : ''}
                     <button type="button" class="ghost small" data-act="q-toggle" data-id="${id}">${esc(
                         t(record.off ? 'btn_q_unhide' : 'btn_q_hide'),
                     )}</button>
@@ -838,32 +778,15 @@ function qPageRender() {
 }
 
 // ── The picker ────────────────────────────────────────────────────────────────
-let _qSplitQueue = [];
-let _qSplitTimer = null;
-
-// Work out the previews of the picker a few at a time, so that the page
-// stays responsive while (say) twenty kinds of places are gone through
-function qSplitWork() {
-    _qSplitTimer = null;
-    const start = performance.now();
-    while (_qSplitQueue.length && performance.now() - start < 12) {
-        qSplitNow(_qSplitQueue.shift());
-    }
-    if (sheetTab === 'ask') qPickerRender();
-}
-
-function qPickRowHtml(def, best) {
-    const world = qWorld();
+function qPickRowHtml(def) {
     const record = qRecordFor(def);
-    const ref = qeSeekerRef(record, world);
+    const ref = qeSeekerRef(record, qWorld());
     const banned = qBanned(def);
     const times = qTimesAsked(qRecords, def.key);
 
     let sub = '';
-    let split = null;
     if (ref.ok) {
         sub = qRefShort(def, ref);
-        split = qSplitKnown(record);
     } else if (def.type !== 'thermo') {
         const problem = qProblem(record, def, ref);
         // where the seekers are is asked for once, at the top of the page
@@ -878,7 +801,6 @@ function qPickRowHtml(def, best) {
     const badges = [
         banned ? '<span class="badge ban">🚫</span>' : '',
         times ? `<span class="badge">${esc(tf('q_asked_times', times))}</span>` : '',
-        best === def.key ? `<span class="badge best">★ ${esc(t('q_best'))}</span>` : '',
     ].join('');
     return `
         <button type="button" class="q-row${banned ? ' banned' : ''}" data-act="q-pick" data-key="${esc(def.key)}">
@@ -887,7 +809,6 @@ function qPickRowHtml(def, best) {
                 ${badges}
             </div>
             ${sub ? `<div class="q-row-sub">${esc(sub)}</div>` : ''}
-            ${split ? qSplitHtml(record, split, ref) : ''}
         </button>`;
 }
 
@@ -933,34 +854,8 @@ function qPickerRender() {
     domPatch(document.getElementById('qCatInfo'), info);
 
     const defs = available.filter((def) => def.cat === qCat);
-    // start loading what the category needs, and queue what is not worked out
-    let best = null;
-    let bestLeft = Infinity;
-    const world = qWorld();
-    const queue = [];
-    for (const def of defs) {
-        qEnsureData(def);
-        if (qBanMode) continue;
-        const record = qRecordFor(def);
-        if (!qeSeekerRef(record, world).ok) continue;
-        const split = qSplitKnown(record);
-        if (split === undefined) queue.push(record);
-        else if (split && split.total && !qSplitDull(split) && !qBanned(def)) {
-            const left = qeExpectedLeft(split);
-            if (left < bestLeft - 1e-9) {
-                bestLeft = left;
-                best = def.key;
-            }
-        }
-    }
-    _qSplitQueue = queue;
-    if (queue.length) _qSplitTimer ??= setTimeout(qSplitWork, 0);
-    if (queue.length || defs.length < 2) best = null; // not all known yet
-
-    domPatch(
-        document.getElementById('qPickList'),
-        defs.map((def) => qPickRowHtml(def, best)).join(''),
-    );
+    defs.forEach(qEnsureData); // start loading what the category needs
+    domPatch(document.getElementById('qPickList'), defs.map(qPickRowHtml).join(''));
 }
 
 // ── Everything that shows questions ───────────────────────────────────────────
@@ -1037,10 +932,25 @@ function qFrame(record) {
     });
 }
 
+// "Go to it": the map goes to an answered question and shows where it was
+// asked from – until another one is picked, a new question is put together,
+// or the map is tapped.
 function qShowOnMap(record) {
+    qMark(record.id);
     closeSheetForMap();
     qFrame(record);
 }
+
+function qMark(id) {
+    if (qMarked === id) return;
+    qMarked = id;
+    baseCanvas.redraw();
+    topCanvas.redraw();
+    if (sheetTab === 'questions') qPageRender();
+}
+
+// Any tap on the map, whatever else it is for
+map.on('preclick', () => qMark(null));
 
 document.addEventListener('click', (e) => {
     const button = e.target.closest?.('[data-act^="q-"]');

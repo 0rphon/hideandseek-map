@@ -11,8 +11,6 @@
 //     stays possible when the answer could have been given from somewhere in
 //     its zone (qeStationCan, qeVerdicts) – judged for every question on its
 //     own, because the hider may walk about the zone between questions,
-//   – what a question would tell before it is asked: how many of the possible
-//     stations remain for each answer (qeSplit),
 //   – the part of the map an answer rules out, for drawing (qeRegion).
 //
 // The data a question needs is handed in as `world`:
@@ -394,31 +392,6 @@ function qeVerdicts(records, world, { ruledOut = null, cache = null } = {}) {
     return { possible, by, count: possible.filter(Boolean).length };
 }
 
-// ── What would this question tell? ────────────────────────────────────────────
-// candidates: the stations that are still possible. → null when the tool
-// cannot work the question out, else
-//   { total, answers: [{ a, name, n }] } – n: how many candidates remain if
-//   that is the answer. A station near a border counts for both sides.
-function qeSplit(record, world, candidates) {
-    const ref = qeSeekerRef(record, world);
-    if (!ref.ok) return null;
-    const answers = qeAnswers(record, world, ref).map((answer) => ({
-        ...answer,
-        n: candidates.filter((station) => qeStationCan(record, world, station, answer.a, ref))
-            .length,
-    }));
-    return { total: candidates.length, answers };
-}
-
-// How much a split is worth: the number of candidates the seekers can expect
-// to be left with (each answer weighted by how likely it is, taking every
-// candidate as equally likely). Lower is better; `total` means "tells nothing".
-function qeExpectedLeft(split) {
-    const sum = split.answers.reduce((s, answer) => s + answer.n, 0);
-    if (!sum) return split.total;
-    return split.answers.reduce((s, answer) => s + (answer.n * answer.n) / sum, 0);
-}
-
 // ── Where an answer puts the hider, for drawing ───────────────────────────────
 // → null when there is nothing to draw, else
 //   { allowed: 'in' | 'out', … } – the hider is inside / outside of a shape:
@@ -490,8 +463,6 @@ if (typeof module !== 'undefined') {
         qeAnswers,
         qeStationCan,
         qeVerdicts,
-        qeSplit,
-        qeExpectedLeft,
         qeRegion,
     };
 }

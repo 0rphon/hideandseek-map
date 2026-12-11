@@ -227,9 +227,6 @@ function qWorld() {
 // ── Which stations are still possible ─────────────────────────────────────────
 // possible / by: one entry per station of stationList (qengine.js)
 let qVerdict = { possible: [], by: [], count: 0 };
-// Goes up whenever the verdicts were worked out again – what was derived from
-// them (the previews of the picker) is then out of date
-let qStamp = 0;
 const _qVerdictCache = new Map();
 let _qRecomputeTimer = null;
 
@@ -277,7 +274,6 @@ function qRecompute() {
         station.by = qVerdict.by[i];
     });
     busRoutesDrawn().forEach(busRouteSortStops);
-    qStamp++;
 
     baseCanvas.redraw();
     topCanvas.redraw();

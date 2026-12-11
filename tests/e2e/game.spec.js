@@ -34,6 +34,7 @@ const {
     ask,
     answer,
     expectStopDots,
+    pixel,
     screenPoint,
     clickMap,
     showOnMap,
@@ -537,7 +538,7 @@ test('a station shows its lines, whether it is in the play area and coordinates 
     await expect(popup(page).locator('.popup-verdict')).toHaveText('Still possible');
     await expect(popup(page).locator('.popup-note')).toContainText('hiding zone (402 m)');
     await expect(popup(page).locator('.popup-coords')).toContainText('52.50000, 13.40000');
-    // … and its hiding zone is drawn around it while the popup is open
+    // … and its hiding zone is drawn around it
     expect(await page.evaluate(() => stationSelected?.name)).toBe('U8 Nord');
 
     // Copy puts the coordinates on the clipboard; the popup stays
@@ -617,6 +618,111 @@ test('a station shows its lines, whether it is in the play area and coordinates 
     await expectStopDots(page, 0);
     await clickMap(page, [52.5, 13.4]);
     await expect(popup(page).locator('.popup-name')).toContainText('Line S1');
+});
+
+test("a station's popup is put away without losing its hiding zone: the first tap beside it closes the popup, the second lets go of the station", async ({
+    browser,
+}) => {
+    await createMap('Kiez', { route: ['U8', 'S1'], gz: ['c:52.50000,13.40000,2,Kiez'] });
+    const page = await open(browser, { phone: true });
+    await startGame(page, 'Zonen', 'pw');
+    await expect(chip(page)).toHaveText('🚉 2 / 2');
+    await showKiez(page);
+    await expectStopDots(page, 6);
+
+    const NORD = [52.5, 13.4];
+    const NEXT = [52.49, 13.41];
+    // A place beside a station: clear of its popup (which opens above it),
+    // of the lines and of the other station
+    const beside = ([lat, lng]) => [lat - 0.003, lng - 0.003];
+    const BESIDE = beside(NORD);
+    // One tap at a time: two in a row would be a double tap, which zooms.
+    // And the map has come to rest – a popup that opens moves it into view.
+    await page.evaluate(() => void map.doubleClickZoom.disable());
+    const tap = async (place) => {
+        await expect
+            .poll(() => page.evaluate(() => !map._animatingZoom && !map._panAnim?._inProgress))
+            .toBe(true);
+        const at = await screenPoint(page, place);
+        await page.touchscreen.tap(at.x, at.y);
+    };
+    const selected = () =>
+        page.evaluate(() => stationSelected && [stationSelected.lat, stationSelected.lng]);
+    // The hiding zone is a tinted disc: looked at 200 m east of the station
+    const zoneAt = (station) =>
+        expect.poll(async () => {
+            const [, , , alpha] = await pixel(page, 'topCanvas', [station[0], station[1] + 0.003]);
+            return alpha > 0;
+        });
+    const popupBox = page.locator('.leaflet-popup');
+
+    // A tap on the station: its popup, and its hiding zone around it
+    await tap(NORD);
+    await expect(popup(page).locator('.popup-name')).toContainText('U8 Nord');
+    expect(await selected()).toEqual(NORD);
+    await zoneAt(NORD).toBe(true);
+
+    // The popup covers a good part of the zone. The first tap beside it puts
+    // the popup away – the zone stays to be looked at
+    await tap(BESIDE);
+    await expect(popupBox).toHaveCount(0);
+    expect(await selected()).toEqual(NORD);
+    await zoneAt(NORD).toBe(true);
+    // … however the map is moved meanwhile
+    await page.evaluate(() => map.panBy([40, 30], { animate: false }));
+    await zoneAt(NORD).toBe(true);
+    // … and the second one lets go of the station
+    await tap(BESIDE);
+    expect(await selected()).toBe(null);
+    await zoneAt(NORD).toBe(false);
+    // (a third changes nothing)
+    await tap(BESIDE);
+    expect(await selected()).toBe(null);
+
+    // The ✕ of the popup is the first step just the same
+    await tap(NORD);
+    await expect(popupBox).toHaveCount(1);
+    await page.locator('.leaflet-popup-close-button').click();
+    await expect(popupBox).toHaveCount(0);
+    expect(await selected()).toEqual(NORD);
+    await zoneAt(NORD).toBe(true);
+    // A tap on the station that is still picked brings its popup back …
+    await tap(NORD);
+    await expect(popup(page).locator('.popup-name')).toContainText('U8 Nord');
+    await tap(BESIDE);
+    await expect(popupBox).toHaveCount(0);
+    await zoneAt(NORD).toBe(true);
+    // … and one on another station moves on to that one
+    await tap(NEXT);
+    await expect(popupBox).toHaveCount(1);
+    expect(await selected()).toEqual(NEXT);
+    await zoneAt(NEXT).toBe(true);
+    await zoneAt(NORD).toBe(false);
+    await tap(beside(NEXT));
+    await expect(popupBox).toHaveCount(0);
+    expect(await selected()).toEqual(NEXT);
+    await tap(beside(NEXT));
+    expect(await selected()).toBe(null);
+    await zoneAt(NEXT).toBe(false);
+
+    // "We are here" is done with the station at once
+    await tap(NORD);
+    await popup(page).getByRole('button', { name: 'We are here' }).click();
+    await expect(popupBox).toHaveCount(0);
+    expect(await selected()).toBe(null);
+
+    // From the list of stations: the same two steps
+    await tab(page, 'stations');
+    await page.locator('#stList .st-row').first().click();
+    await expect(page.locator('body')).not.toHaveClass(/sheet-open/);
+    await expect(popupBox).toHaveCount(1);
+    const shown = await selected();
+    expect(shown).not.toBe(null);
+    await tap(beside(shown));
+    await expect(popupBox).toHaveCount(0);
+    expect(await selected()).toEqual(shown);
+    await tap(beside(shown));
+    expect(await selected()).toBe(null);
 });
 
 test('the Stations page lists what is still possible, what is ruled out and why', async ({

@@ -5,9 +5,10 @@
 //   below the lines   one shade over every part of the map where the hider
 //                     cannot be – outside the play area and wherever an answer
 //                     rules them out – and the outline of each answer
-//   above the lines   the places a question is about, a numbered pin where
-//                     each question was asked, the seekers' own pin and the
-//                     hiding zone of the station that is being looked at
+//   above the lines   the places a question is about, where the question
+//                     picked out with "Go to it" was asked from, the seekers'
+//                     own pin and the hiding zone of the station that is
+//                     being looked at
 //
 // The shade is put together on a canvas of its own (a mask) and laid over the
 // map in one go, so that areas ruled out twice are not darker than others.
@@ -292,11 +293,13 @@ function qpOutlines(ctx, view) {
         });
     }
 
+    // (the one picked out with "Go to it" stands out from the others)
     for (const { record, shape } of qpAnswered()) {
+        const marked = record.id === qMarked;
         canvasPaintPaths(ctx, view, shape.outline, {
             color: Q_COLORS[qDef(record.k).cat],
-            weight: 2,
-            opacity: 0.9,
+            weight: marked ? 4 : 2,
+            opacity: marked ? 1 : 0.9,
         });
     }
 
@@ -447,17 +450,19 @@ function qpTop(ctx, view) {
     qpPaintPlaces(ctx, view);
     if (!inGame()) return;
 
-    // Where each question was asked
-    for (const record of qRecords) {
-        if (!record.a || record.off || !record.at) continue;
-        const color = Q_COLORS[qDef(record.k).cat];
-        if (record.from) qpPaintLink(ctx, view, record.from, record.at, color);
-        if (record.from) qpPaintSpot(ctx, view, record.from, color);
+    // An answered question is on the map as the line it cut the map with and
+    // nothing else. Where it was asked from is shown for one at a time: the
+    // one picked out with "Go to it" (qui.js).
+    const marked = qMarked ? qRecord(qMarked) : null;
+    if (marked?.a && !marked.off && marked.at) {
+        const color = Q_COLORS[qDef(marked.k).cat];
+        if (marked.from) qpPaintLink(ctx, view, marked.from, marked.at, color);
+        if (marked.from) qpPaintSpot(ctx, view, marked.from, color);
         qpPaintBadge(
             ctx,
-            qpX(view, worldX(record.at[1])),
-            qpY(view, worldY(record.at[0])),
-            String(qNumber(record)),
+            qpX(view, worldX(marked.at[1])),
+            qpY(view, worldY(marked.at[0])),
+            String(qNumber(marked)),
             color,
         );
     }

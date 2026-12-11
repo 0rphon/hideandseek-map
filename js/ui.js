@@ -172,6 +172,7 @@ function clearScratch() {
     if (typeof qDraftCancel === 'function') qDraftCancel();
     if (typeof placeAddCancel === 'function') placeAddCancel();
     map.closePopup();
+    if (typeof stationSelect === 'function') stationSelect(null);
 }
 
 // ── Deleting asks first ───────────────────────────────────────────────────────
