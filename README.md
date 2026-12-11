@@ -6,6 +6,13 @@ This is a **self-hosted** fork of [cniehaus/hideandseek-map](https://github.com/
 
 You need the game itself to play: the app knows the names of the questions and what each costs, not the rulebook.
 
+<p>
+  <img src="docs/picker.jpg" width="195" alt="The picker: every question of a category with what each answer would leave" />
+  <img src="docs/answer.jpg" width="195" alt="A question waiting for the hider's answer, with the answer clock" />
+  <img src="docs/map.jpg" width="195" alt="The map after four answers: what is ruled out is shaded, the stations that are left stand out" />
+  <img src="docs/stations.jpg" width="195" alt="The list of the stations that are still possible" />
+</p>
+
 ---
 
 ## Playing

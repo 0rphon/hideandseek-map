@@ -47,7 +47,10 @@ function divisionsOnMap(overview) {
 
 // → { 1: 4, 2: 9, … } (qgame.js)
 function divisionsGuess(overview) {
-    return qGuessAdminLevels(Object.keys(divisionsOnMap(overview)).map(Number));
+    const onMap = divisionsOnMap(overview);
+    const counts = {};
+    for (const [level, names] of Object.entries(onMap)) counts[level] = names.length;
+    return qGuessAdminLevels(Object.keys(onMap).map(Number), counts);
 }
 
 function divisionNames(names) {

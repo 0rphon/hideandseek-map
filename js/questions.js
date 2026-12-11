@@ -403,10 +403,23 @@ function qAdminSpec(levels) {
 // municipalities 8, and the parts of a city 9 or 10. A level that is missing
 // is filled from the next finer one, so that a city-state like Berlin
 // (4, then 9 and 10) still gets divisions worth asking about.
-function qGuessAdminLevels(present) {
-    const have = [...new Set(present)]
+// counts: { level: number of areas on the map }. A level with fewer areas
+// than the coarser one before it does not divide the map – it is a handful of
+// named corners (Berlin has six such areas at level 11, next to 97
+// neighbourhoods at level 10) – and is left out.
+function qGuessAdminLevels(present, counts = null) {
+    let have = [...new Set(present)]
         .filter((n) => Q_ADMIN_LEVELS.includes(n))
         .sort((a, b) => a - b);
+    if (counts) {
+        let coarser = 0;
+        have = have.filter((level) => {
+            const n = counts[level] ?? 0;
+            if (n < coarser) return false;
+            coarser = n;
+            return true;
+        });
+    }
     const levels = {};
     let used = 0;
     [4, 6, 8, 9].forEach((ideal, i) => {

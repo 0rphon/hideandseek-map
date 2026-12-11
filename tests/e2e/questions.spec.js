@@ -986,6 +986,18 @@ test('on a phone the map fills the screen and the pages are a sheet over it; not
     expect(chips).toHaveLength(7);
     expect(new Set(chips.slice(0, 4)).size).toBe(1);
     expect(chips[4]).toBeGreaterThan(chips[0]);
+    // … and every name fits its chip, on one line
+    const names = await page.locator('#qCats .cat').evaluateAll((els) =>
+        els.map((el) => ({
+            name: el.textContent.trim(),
+            fits: el.scrollWidth <= el.clientWidth,
+            lines: Math.round(
+                el.lastElementChild.getBoundingClientRect().height /
+                    parseFloat(getComputedStyle(el.lastElementChild).lineHeight),
+            ),
+        })),
+    );
+    for (const chip of names) expect(chip, chip.name).toMatchObject({ fits: true, lines: 1 });
     for (const cat of ['matching', 'measuring', 'photos']) {
         await page.click(`#qCats [data-cat="${cat}"]`);
         expect(await overflow(page), cat).toEqual({ page: 0, sheet: 0 });

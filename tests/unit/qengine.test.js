@@ -271,6 +271,26 @@ test('which OSM level stands for which division: saved form and first guess', ()
     // a city-state: state, then boroughs and their parts
     assert.deepEqual(Q.qGuessAdminLevels([4, 9, 10]), { 1: 4, 2: 9, 3: 10 });
     assert.deepEqual(Q.qGuessAdminLevels([]), {});
+    // Berlin as OpenStreetMap has it: six stray areas at level 11 are no
+    // division of a city with 97 neighbourhoods
+    assert.deepEqual(Q.qGuessAdminLevels([4, 9, 10, 11], { 4: 2, 9: 12, 10: 97, 11: 6 }), {
+        1: 4,
+        2: 9,
+        3: 10,
+    });
+    // … while a finer level with more areas is one
+    assert.deepEqual(Q.qGuessAdminLevels([4, 6, 8, 10], { 4: 1, 6: 1, 8: 3, 10: 40 }), {
+        1: 4,
+        2: 6,
+        3: 8,
+        4: 10,
+    });
+    // a coarse level that is left out does not hide the finer ones
+    assert.deepEqual(Q.qGuessAdminLevels([4, 6, 9, 10], { 4: 3, 6: 1, 9: 12, 10: 97 }), {
+        1: 4,
+        2: 9,
+        3: 10,
+    });
 });
 
 test('the name length counts spaces and hyphens', () => {
