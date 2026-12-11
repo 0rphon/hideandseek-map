@@ -147,6 +147,75 @@ test('a script that does not arrive: the app says so, and trying again starts it
     d.errors.length = 0; // whatever the half-loaded app tripped over
 });
 
+// Cloudflare adds its analytics beacon to every page it passes on (and scripts
+// of its own under /cdn-cgi/); the tracking protection of Firefox blocks the
+// beacon. None of that is the app's business.
+test("a script that is not the app's may fail without the app caring", async ({ browser }) => {
+    const { url } = theStack();
+    const d = await device(browser, { phone: true });
+    const { page, context } = d;
+    const BEACON =
+        'https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e0729';
+    await page.route(url + '/', async (route) => {
+        const reply = await route.fetch();
+        const html = await reply.text();
+        expect(html).toContain('</body>');
+        await route.fulfill({
+            response: reply,
+            body: html
+                .replace(
+                    '</head>',
+                    '<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script></head>',
+                )
+                .replace('</body>', `<script defer src="${BEACON}"></script></body>`),
+        });
+    });
+    // Both have failed before the app is through with starting
+    let release;
+    const held = new Promise((done) => (release = done));
+    await context.route('**/api/status', async (route) => {
+        await held;
+        await route.continue();
+    });
+    await page.goto(url + '/');
+    await expect.poll(() => d.blocked).toEqual([BEACON]);
+    await page.waitForFunction(() => document.readyState === 'complete');
+    expect(await mode(page)).toBe('boot');
+    await expect(card(page)).toBeHidden();
+    await expect(spinner(page)).toBeVisible();
+
+    release();
+    await ready(page);
+    await expect(page.locator('#boot')).toBeHidden();
+    await expect(page.locator('#tabbar')).toBeVisible();
+    expect(await page.evaluate(() => [bootOver, bootBroken, bootProblems])).toEqual([
+        true,
+        false,
+        [],
+    ]);
+    // What the browser noted is those two scripts, and nothing of the app
+    expect(d.errors).toHaveLength(1);
+    expect(d.errors[0]).toContain('/cdn-cgi/challenge-platform/scripts/jsd/main.js');
+    d.errors.length = 0;
+    d.blocked.length = 0;
+});
+
+test("a library the page names is the app's: without it, it says so", async ({ browser }) => {
+    const { url } = theStack();
+    const d = await device(browser);
+    const { page, context } = d;
+    await context.route('https://cdn.jsdelivr.net/**/turf.min.js', (route) => route.abort());
+    await page.goto(url + '/');
+    await expect(card(page)).toBeVisible();
+    await expect(problem(page)).toContainText(
+        'not loaded: https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js',
+    );
+    // … and it stays, although most of the app starts without it
+    await page.waitForFunction(() => appMode !== 'boot');
+    await expect(card(page)).toBeVisible();
+    d.errors.length = 0;
+});
+
 test('an error on the way: what it was and where, and a way to reset the device', async ({
     browser,
 }) => {

@@ -82,6 +82,22 @@
         location.reload();
       }
 
+      // Ours: the files of the app itself, and the libraries its page names
+      // (data-app). Whatever else is in the page was put there by someone else
+      // – the analytics beacon of a CDN in front of the server, a browser
+      // extension – and may fail or be blocked without the app caring.
+      function bootOurs(address) {
+        try {
+          const url = new URL(address, location.href);
+          if (url.origin === location.origin) return !url.pathname.startsWith("/cdn-cgi/");
+          return [...document.querySelectorAll("[data-app]")].some(
+            (library) => new URL(library.src || library.href).origin === url.origin,
+          );
+        } catch (_) {
+          return false;
+        }
+      }
+
       window.addEventListener(
         "error",
         (event) => {
@@ -93,9 +109,14 @@
                 ? el.href
                 : null;
           if (file) {
+            if (!bootOurs(file)) return;
             bootBroken = true;
             bootFailed(`not loaded: ${file}`);
-          } else if (event instanceof ErrorEvent && !event.message.startsWith("ResizeObserver")) {
+          } else if (
+            event instanceof ErrorEvent &&
+            !event.message.startsWith("ResizeObserver") &&
+            bootOurs(event.filename || location.href)
+          ) {
             bootFailed(event.error ?? `${event.message} (${event.filename}:${event.lineno})`);
           }
         },
@@ -109,7 +130,7 @@
       }, 30000);
     </script>
 
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" data-app />
     <link rel="stylesheet" href="style.css" />
 
     <script src="langs/de.js"></script>
@@ -517,9 +538,12 @@
     </nav>
 
     <!-- ════════ SCRIPTS ════════ -->
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/osmtogeojson@3.0.0-beta.5/osmtogeojson.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" data-app></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/osmtogeojson@3.0.0-beta.5/osmtogeojson.min.js"
+      data-app
+    ></script>
+    <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js" data-app></script>
 
     <!-- 1. Constants, the server, texts -->
     <script src="js/config.js"></script>
