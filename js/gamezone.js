@@ -48,12 +48,14 @@ function gzRedrawMask() {
     baseCanvas.redraw();
     // Transit lines are grey outside the play area (busroutes.js)
     busRoutesZoneChanged();
+    // … and places outside it do not exist for the questions (qdata.js)
+    qDataAreaChanged();
 }
 
-// ── Painting: dim everything outside the play area, outline every area ────────
-// On a canvas (mapcanvas.js) – a city boundary has thousands of corners.
+// ── Painting: everything outside the play area is shaded, every area outlined ─
+// On a canvas (mapcanvas.js) – a city boundary has thousands of corners. The
+// shading itself is done together with that of the questions (qpaint.js).
 const GZ_OUTLINE = { color: '#3fb950', weight: 3, opacity: 0.9 };
-const GZ_DIM = 'rgba(13, 17, 23, 0.55)';
 
 // The rings of an area's feature as world paths: { outer, all, bounds }.
 // outer: the outer ring of each polygon, all running the same way round –
@@ -72,22 +74,23 @@ function gzShape(feature) {
     };
 }
 
-function gzPaint(ctx, view) {
+// Onto `ctx` (a mask, see qpaint.js): everything that is NOT play area, solid
+function gzMaskOutside(ctx, view) {
     const items = gzReadyItems();
     if (!items.length) return;
-
     ctx.globalAlpha = 1;
-    ctx.fillStyle = GZ_DIM;
-    ctx.fillRect(0, 0, view.width, view.height);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillRect(0, 0, view.width, view.height); // in the caller's colour
     // … and the allowed areas wiped clear again, all in one go
     ctx.globalCompositeOperation = 'destination-out';
-    ctx.fillStyle = '#000';
     ctx.beginPath();
     for (const item of items) canvasTraceRings(ctx, view, item.shape.outer);
     ctx.fill('nonzero');
     ctx.globalCompositeOperation = 'source-over';
+}
 
-    for (const item of items) {
+function gzPaintOutline(ctx, view) {
+    for (const item of gzReadyItems()) {
         canvasPaintPaths(ctx, view, item.shape.all, {
             ...GZ_OUTLINE,
             dash: item.kind === 'circle' ? [6, 5] : null,
@@ -95,7 +98,13 @@ function gzPaint(ctx, view) {
     }
 }
 
-baseCanvasPainters.push(gzPaint);
+// The box around the whole play area: [south, west, north, east], or null
+function gzBounds() {
+    const bounds = L.latLngBounds([]);
+    for (const item of gzReadyItems()) bounds.extend(item.shape.bounds);
+    if (!bounds.isValid()) return null;
+    return [bounds.getSouth(), bounds.getWest(), bounds.getNorth(), bounds.getEast()];
+}
 
 function gzFitZone() {
     const bounds = L.latLngBounds([]);
@@ -253,7 +262,7 @@ function gzRenderEntry(item) {
     let el = document.getElementById('gz-' + item.id);
     if (!el) {
         el = document.createElement('div');
-        el.className = 'radius-item';
+        el.className = 'item';
         el.id = 'gz-' + item.id;
         list.appendChild(el);
     }
@@ -268,9 +277,9 @@ function gzRenderEntry(item) {
     el.classList.toggle('route-failed', item.failed);
     el.innerHTML = `
         <div class="dot" style="background:#3fb950;flex-shrink:0"></div>
-        <div class="ri-info">
+        <div class="item-text">
             <div>${esc(item.name)}</div>
-            <div class="ri-lat" title="${esc(item.fullName)}">${kindLabel}</div>
+            <div class="item-sub" title="${esc(item.fullName)}">${kindLabel}</div>
         </div>
         ${
             item.failed
@@ -365,10 +374,10 @@ function gzUpdateDrawButton() {
     const btn = document.getElementById('gzDrawBtn');
     if (gzDrawing) {
         btn.textContent = tf('btn_gz_finish', gzDrawPoints.length);
-        btn.classList.add('meas-active');
+        btn.classList.add('active');
     } else {
         btn.textContent = t('btn_gz_draw');
-        btn.classList.remove('meas-active');
+        btn.classList.remove('active');
     }
 }
 
@@ -383,7 +392,7 @@ function toggleGzDraw() {
         gzDrawPoints = [];
         gzUpdateDrawButton();
         setStatus(t('status_gz_draw'), 'loading');
-        closeSidebarForPick();
+        closeSheetForMap();
         return;
     }
 

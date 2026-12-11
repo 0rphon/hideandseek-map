@@ -33,17 +33,42 @@ const BERLIN_POLYGON = {
 };
 
 // A tiny made-up line: one track way, three stops, one of them unnamed.
+const DEFAULT_STOPS = [
+    { lat: 52.5, lon: 13.4, name: '{ref} Nord' },
+    { lat: 52.49, lon: 13.41, name: '{ref} Mitte' },
+    { lat: 52.48, lon: 13.42 },
+];
+// A small network for the questions: T1 runs west–east, T2 north–south, they
+// meet at Mitte. Nine stations, 5–7 km apart.
+const NETWORK = {
+    T1: [
+        { lat: 52.5, lon: 13.2, name: 'Westend' },
+        { lat: 52.5, lon: 13.3, name: 'Zoo' },
+        { lat: 52.5, lon: 13.4, name: 'Mitte' },
+        { lat: 52.5, lon: 13.5, name: 'Ostbahnhof' },
+        { lat: 52.5, lon: 13.6, name: 'Marzahn' },
+    ],
+    T2: [
+        { lat: 52.6, lon: 13.4, name: 'Nordbahnhof' },
+        { lat: 52.55, lon: 13.4, name: 'Gesundbrunnen' },
+        { lat: 52.5, lon: 13.4, name: 'Mitte' },
+        { lat: 52.45, lon: 13.4, name: 'Tempelhof' },
+        { lat: 52.4, lon: 13.4, name: 'Lichtenrade' },
+    ],
+};
+
 function syntheticRoute(ref) {
-    const stops = [
-        { id: 9001, lat: 52.5, lon: 13.4, name: `${ref} Nord` },
-        { id: 9002, lat: 52.49, lon: 13.41, name: `${ref} Mitte` },
-        { id: 9003, lat: 52.48, lon: 13.42 },
-    ];
+    const base = [...ref].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) * 100;
+    const stops = (NETWORK[ref] ?? DEFAULT_STOPS).map((s, i) => ({
+        ...s,
+        id: 900000 + base + i,
+        name: s.name?.replace('{ref}', ref),
+    }));
     return {
         elements: [
             {
                 type: 'relation',
-                id: 8000,
+                id: 800000 + base,
                 tags: { type: 'route', route: 'subway', ref, name: `${ref}: Nord => Süd` },
                 members: [
                     ...stops.map((s) => ({
@@ -55,7 +80,7 @@ function syntheticRoute(ref) {
                     })),
                     {
                         type: 'way',
-                        ref: 7000,
+                        ref: 700000 + base,
                         role: '',
                         geometry: stops.map((s) => ({ lat: s.lat, lon: s.lon })),
                     },
@@ -93,33 +118,104 @@ const RAIL_CATALOG = {
 const isCatalogQuery = (query) =>
     /^rel\["type"="route"\]/m.test(query) && /out tags;\s*$/.test(query);
 
-// POIs for the layers and the "nearest" tools, by the tag filter that asks for
-// them. Hospital A is next to the synthetic line's first stop, B far south.
-const poi = (id, lat, lon, tags) => ({ type: 'node', id, lat, lon, tags });
-const POIS = [
+// ── The places the questions ask about (js/questions.js: Q_PLACES) ────────────
+// By the tag filter that asks for them. The two museums split the network
+// west / east (the line between them runs at 13.385° E), the hospitals north /
+// south; both cinemas are within a mile of Mitte.
+const node = (id, lat, lon, tags) => ({ type: 'node', id, lat, lon, tags });
+const PLACES = [
+    ['"tourism"="museum"', node(5001, 52.51, 13.25, { tourism: 'museum', name: 'Museum West' })],
+    ['"tourism"="museum"', node(5002, 52.51, 13.52, { tourism: 'museum', name: 'Museum Ost' })],
+    // not a museum anybody would count – for the players to strike off
     [
-        '"amenity"="hospital"',
-        poi(5001, 52.501, 13.401, { amenity: 'hospital', name: 'Klinik Nord' }),
+        '"tourism"="museum"',
+        node(5003, 52.6, 13.41, { tourism: 'museum', name: 'Currywurst-Museum' }),
     ],
-    ['"amenity"="hospital"', poi(5002, 52.4, 13.5, { amenity: 'hospital', name: 'Klinik Süd' })],
-    ['"tourism"="museum"', poi(5003, 52.52, 13.39, { tourism: 'museum', name: 'Altes Museum' })],
-    ['"amenity"="cinema"', poi(5004, 52.51, 13.45, { amenity: 'cinema', name: 'Kino Ost' })],
     [
-        '"railway"~"^(station|halt|tram_stop)$"',
-        poi(5005, 52.5251, 13.3694, { railway: 'station', name: 'Hauptbahnhof' }),
+        '"tourism"="museum"',
+        node(5004, 52.9, 13.4, { tourism: 'museum', name: 'Museum Oranienburg' }),
     ],
-    // the station types of the name-length question (js/stationlength.js)
+    ['"amenity"="hospital"', node(5011, 52.58, 13.4, { amenity: 'hospital', name: 'Klinik Nord' })],
+    ['"amenity"="hospital"', node(5012, 52.42, 13.4, { amenity: 'hospital', name: 'Klinik Süd' })],
+    ['"amenity"="cinema"', node(5021, 52.505, 13.395, { amenity: 'cinema', name: 'Kino Nord' })],
+    ['"amenity"="cinema"', node(5022, 52.495, 13.405, { amenity: 'cinema', name: 'Kino Süd' })],
+    ['"amenity"="cinema"', node(5023, 52.5, 13.6, { amenity: 'cinema', name: 'Kino Marzahn' })],
     [
-        '["railway"~"^(station|halt)$"]["station"!="subway"]',
-        poi(5005, 52.5251, 13.3694, { railway: 'station', name: 'Hauptbahnhof' }),
+        '"amenity"="library"',
+        node(5031, 52.5, 13.31, { amenity: 'library', name: 'Bibliothek Zoo' }),
     ],
-    ['["railway"="tram_stop"]', poi(5006, 52.53, 13.4, { railway: 'tram_stop', name: 'Ostkreuz' })],
+    ['"leisure"="park"', node(5041, 52.5145, 13.3501, { leisure: 'park', name: 'Tiergarten' })],
+    [
+        '"railway"~"^(station|halt)$"',
+        node(5051, 52.5251, 13.3694, { railway: 'station', name: 'Hauptbahnhof' }),
+    ],
+    [
+        '"aeroway"="aerodrome"',
+        node(5061, 52.3667, 13.5033, { aeroway: 'aerodrome', iata: 'BER', name: 'Flughafen BER' }),
+    ],
 ];
-// A query for POIs: per bounding box (layers, the data sets of js/poidata.js)
-// or around a point (what the tools fall back to without a data set)
-const isPoiQuery = (query) => /out center( bb)? tags;\s*$/.test(query) && !/"ref"=/.test(query);
-const poiAnswer = (query) => ({
-    elements: POIS.filter(([filter]) => query.includes(filter)).map(([, element]) => element),
+const isPlaceQuery = (query) => /out center tags;\s*$/.test(query) && !/"ref"=/.test(query);
+const placeAnswer = (query) => ({
+    elements: PLACES.filter(([filter]) => query.includes(filter)).map(([, element]) => element),
+});
+
+// Rivers, coasts, high-speed lines: `out geom`. One river crosses the city.
+const isLineQuery = (query) => /^\s*way\(/m.test(query) && /out geom;\s*$/.test(query);
+const RIVER = {
+    elements: [
+        {
+            type: 'way',
+            id: 6001,
+            tags: { waterway: 'river', name: 'Spree' },
+            geometry: [
+                { lat: 52.52, lon: 13.1 },
+                { lat: 52.52, lon: 13.4 },
+                { lat: 52.52, lon: 13.75 },
+            ],
+        },
+    ],
+};
+
+// Administrative divisions: Berlin (level 4) is two districts (level 9) of two
+// quarters each (level 10). The borders run at 13.35° E and 52.47° N – no
+// station of the network sits on one.
+const box = (south, west, north, east) => [
+    { lat: south, lon: west },
+    { lat: south, lon: east },
+    { lat: north, lon: east },
+    { lat: north, lon: west },
+    { lat: south, lon: west },
+];
+const division = (id, level, name, south, west, north, east) => ({
+    type: 'relation',
+    id,
+    tags: { type: 'boundary', boundary: 'administrative', admin_level: String(level), name },
+    bounds: { minlat: south, minlon: west, maxlat: north, maxlon: east },
+    members: [
+        { type: 'way', ref: id * 10, role: 'outer', geometry: box(south, west, north, east) },
+    ],
+});
+const DIVISIONS = [
+    division(4001, 2, 'Deutschland', 47.2, 5.8, 55.1, 15.1),
+    division(4002, 4, 'Berlin', 52.33, 13.08, 52.68, 13.77),
+    division(4003, 4, 'Brandenburg', 51.3, 11.2, 53.6, 14.8),
+    division(4011, 9, 'Bezirk West', 52.33, 13.08, 52.68, 13.35),
+    division(4012, 9, 'Bezirk Ost', 52.33, 13.35, 52.68, 13.77),
+    division(4021, 10, 'Nordwest', 52.47, 13.08, 52.68, 13.35),
+    division(4022, 10, 'Südwest', 52.33, 13.08, 52.47, 13.35),
+    division(4023, 10, 'Nordost', 52.47, 13.35, 52.68, 13.77),
+    division(4024, 10, 'Südost', 52.33, 13.35, 52.47, 13.77),
+];
+const isOverviewQuery = (query) => /out tags bb;\s*$/.test(query);
+const overviewAnswer = () => ({
+    elements: DIVISIONS.map(({ members, ...rest }) => rest),
+});
+const isBorderQuery = (query) => /way\(r\)/.test(query);
+const adminLevelOf = (query) =>
+    /out geom;\s*$/.test(query) ? /\["admin_level"="(\d+)"\]/.exec(query)?.[1] : undefined;
+const adminAnswer = (level) => ({
+    // Brandenburg surrounds the city: its outline is of no use to the tests
+    elements: DIVISIONS.filter((d) => d.tags.admin_level === level && d.id !== 4003),
 });
 
 // Japan, for "a city far too big to fetch whole": [south, north, west, east]
@@ -155,13 +251,13 @@ function freePort() {
 // failRefs: line refs for which Overpass answers 502.
 // failTimes: line ref → how many more requests for it are answered 502.
 // flags.failCatalog: answer the "all rail lines" query with 502.
-// flags.failPois: answer every POI query with 502.
+// flags.failPlaces: answer every query for places with 502.
 // flags.delayMs: every Overpass answer takes this long.
 async function startMockUpstream() {
     const calls = { overpass: [], nominatim: [], languages: [] };
     const failRefs = new Set();
     const failTimes = new Map();
-    const flags = { failCatalog: false, failPois: false, delayMs: 0 };
+    const flags = { failCatalog: false, failPlaces: false, delayMs: 0 };
 
     const server = http.createServer(async (req, res) => {
         const url = new URL(req.url, 'http://mock');
@@ -178,9 +274,15 @@ async function startMockUpstream() {
                 if (flags.failCatalog) return json(502, { error: 'bad gateway' });
                 return json(200, RAIL_CATALOG);
             }
-            if (isPoiQuery(query)) {
-                if (flags.failPois) return json(502, { error: 'bad gateway' });
-                return json(200, poiAnswer(query));
+            if (isPlaceQuery(query)) {
+                if (flags.failPlaces) return json(502, { error: 'bad gateway' });
+                return json(200, placeAnswer(query));
+            }
+            if (isOverviewQuery(query)) return json(200, overviewAnswer());
+            if (isBorderQuery(query)) return json(200, { elements: [] });
+            if (adminLevelOf(query)) return json(200, adminAnswer(adminLevelOf(query)));
+            if (isLineQuery(query)) {
+                return json(200, query.includes('"waterway"') ? RIVER : { elements: [] });
             }
             const ref = /\["ref"="([^"]+)"\]/.exec(query)?.[1];
             if (ref && failRefs.has(ref)) return json(502, { error: 'bad gateway' });
@@ -227,7 +329,9 @@ async function startMockUpstream() {
         flags,
         routeCalls: (ref) => calls.overpass.filter((q) => q.includes(`["ref"="${ref}"]`)).length,
         catalogCalls: () => calls.overpass.filter(isCatalogQuery),
-        poiCalls: () => calls.overpass.filter(isPoiQuery),
+        placeCalls: () => calls.overpass.filter(isPlaceQuery),
+        adminCalls: () =>
+            calls.overpass.filter((q) => isOverviewQuery(q) || isBorderQuery(q) || adminLevelOf(q)),
         close: () => new Promise((resolve) => server.close(resolve)),
     };
 }
@@ -342,14 +446,33 @@ const CDN_FILES = [
     ],
 ];
 
+// The game is played on phones: most tests run on one
+const PHONE = {
+    viewport: { width: 390, height: 780 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+};
+
 // A fresh browser profile ("device") with English UI. Everything that is not
 // the app itself is answered locally; unexpected hosts are recorded + blocked.
-async function newDevice(browser, baseUrl) {
-    const context = await browser.newContext();
+// options.phone: a phone instead of a desktop window
+// options.at:    [lat, lng] – where the device says it is (else it has no GPS)
+async function newDevice(browser, baseUrl, options = {}) {
+    const context = await browser.newContext({
+        ...(options.phone ? PHONE : {}),
+        ...(options.at
+            ? { geolocation: { latitude: options.at[0], longitude: options.at[1], accuracy: 8 } }
+            : {}),
+        permissions: ['clipboard-read', 'clipboard-write', ...(options.at ? ['geolocation'] : [])],
+    });
     const blocked = [];
     const errors = [];
 
-    await context.addInitScript(() => localStorage.setItem('hs.lang', 'en'));
+    // English unless the test itself switches the language
+    await context.addInitScript(() => {
+        if (!localStorage.getItem('hs.lang')) localStorage.setItem('hs.lang', 'en');
+    });
     await context.route(
         (url) => !url.href.startsWith(baseUrl),
         async (route) => {

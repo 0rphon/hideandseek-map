@@ -2,21 +2,21 @@
 
 // ── Prefetch: fetch what a game on this map may ask for, before the game ──────
 // Saving a map in the map maker hands the server the complete list of lookups
-// its tools can make, so that during a game everything is answered from the
-// server's cache instead of from a public Overpass server that may take a
+// a game on it can make, so that during a game everything is answered from
+// the server's cache instead of from a public Overpass server that may take a
 // minute or fail:
 //   – the list of the city's rail lines and every drawn line
-//   – every POI layer of the 📍 panel and the postal codes
-//   – the POI data sets behind Same Nearest, Nearest POIs and Tentacles
-//   – the stations for the name-length question
-//   – the admin-level overlays (🗂) and the play area's boundaries, in both
-//     languages of the app
+//   – the places of every kind the questions compare distances to, the
+//     waters, coasts and high-speed lines (qdata.js)
+//   – the administrative divisions: which levels exist, the outlines of the
+//     levels the game uses, and the national borders
+//   – the city and the boundaries of the play area, in both languages of the
+//     app
 // The server fetches in the background (POST /api/overpass/prefetch); this
 // file only polls for progress, so closing the page does not stop a fetch
 // that has started.
 //
-// Not covered: the Admin Division checker (it asks Nominatim about the two
-// clicked points) and map tiles.
+// Not covered: map tiles.
 
 const PREFETCH_LANGS = ['de', 'en'];
 // Tries per data set. One try is already several attempts on the server
@@ -33,28 +33,31 @@ let prefetchJob = null;
 
 // ── What to fetch for the map on screen ───────────────────────────────────────
 // → { full, areaKm2, overpass: [query, …], nominatim: [{ endpoint, params, lang }, …] }
-//   full: false when the city is too big for its POI data to be fetched whole
-//         (poidata.js) – then only the lines and boundaries are prepared.
+//   full: false when the map is too big for the data of its questions to be
+//         fetched whole (Q_DATA_MAX_KM2) – then only the lines and boundaries
+//         are prepared.
 // Null without a city.
-function prefetchPlan() {
+async function prefetchPlan() {
     const city = currentCity;
     if (!city) return null;
-    const bbox = city.bbox;
-    const full = poiAreaAvailable(bbox);
+    const area = qDataArea();
+    const full = !!area && qDataFits(area);
 
     const overpass = new Set([routeCatalogQuery(city)]);
     busRouteSerialise().forEach((ref) => overpass.add(busRouteQuery(ref)));
     if (full) {
-        for (const [id, def] of Object.entries(LAYER_DEFS)) {
-            // only layers that can be switched on
-            if (!document.getElementById('lyr-' + id) && !document.getElementById('bnd-' + id)) {
-                continue;
-            }
-            overpass.add(def.buildQuery(bbox));
+        for (const kind of Q_PLACE_KEYS) overpass.add(qDataQuery(kind, area));
+        overpass.add(qDataQuery('adm:overview', area));
+        overpass.add(qDataQuery('adm:0', area));
+        // The levels the game uses: as set in the map, else as they will be
+        // guessed from the overview
+        let levels = adminExplicit;
+        if (!Object.keys(levels).length) {
+            levels = divisionsGuess((await qDataLoad('adm:overview')) ?? []);
         }
-        const area = poiAreaBbox(bbox);
-        poiAreaAllFilters().forEach((filter) => overpass.add(poiAreaQuery(filter, area)));
-        Object.keys(SL_TYPE_FILTERS).forEach((key) => overpass.add(slTypeQuery(key, bbox)));
+        for (const level of new Set(Object.values(levels))) {
+            overpass.add(qDataQuery('adm:' + level, area));
+        }
     }
 
     const lookups = [{ endpoint: 'search', params: citySearchParams(cityQuery) }];
@@ -63,21 +66,26 @@ function prefetchPlan() {
             lookups.push({ endpoint: 'lookup', params: gzLookupParams(spec) });
         }
     }
-    for (const def of Object.values(ADMIN_BOUNDARY_DEFS)) {
-        lookups.push({ endpoint: 'reverse', params: boundaryReverseParams(city, def.zoom) });
-    }
     const nominatim = PREFETCH_LANGS.flatMap((lang) =>
         lookups.map((lookup) => ({ ...lookup, lang })),
     );
 
-    return { full, areaKm2: bboxAreaKm2(bbox), overpass: [...overpass], nominatim };
+    return {
+        full,
+        areaKm2: area ? qBboxAreaKm2(area) : 0,
+        overpass: [...overpass],
+        nominatim,
+    };
 }
 
 // ── Run ───────────────────────────────────────────────────────────────────────
 // Starts over for the map on screen; a run in progress is abandoned (what the
 // server has already started still finishes and is cached).
+let _prefetchRun = 0;
 async function prefetchStart() {
-    const plan = prefetchPlan();
+    const run = ++_prefetchRun;
+    const plan = await prefetchPlan();
+    if (run !== _prefetchRun) return null; // started again, or stopped, meanwhile
     if (!plan) {
         prefetchStop();
         return null;
@@ -101,6 +109,7 @@ async function prefetchStart() {
 }
 
 function prefetchStop() {
+    _prefetchRun++;
     prefetchJob = null;
     prefetchRender();
 }

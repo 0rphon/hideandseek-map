@@ -14,36 +14,33 @@ let currentTileLayer = L.tileLayer(TILE_LAYERS.osm.url, {
 }).addTo(map);
 
 // ── Panes: what is drawn above what ───────────────────────────────────────────
-// Leaflet's own: tiles (200) · overlayPane (400: radii, question shading, POI
-// areas, …) · markers (600) · popups (700). In between, one canvas each
-// (mapcanvas.js):
-//   baseCanvas  the play area (its outline, and the dimming of what is
-//               outside) and on top of it the transit lines, whose grey parts
-//               outside the play area stay readable that way – all of it
-//               below what the questions draw
-//   topCanvas   the station dots – above all areas, so stations stay visible
+// Leaflet's own: tiles (200) · overlayPane (400) · markers (600) · popups
+// (700). In between, one canvas each (mapcanvas.js):
+//   baseCanvas  the shading (outside the play area, and what the answers rule
+//               out), the outline of the play area, the transit lines and the
+//               outlines of the questions
+//   topCanvas   the station dots, places, pins of the questions – above all
+//               areas, so they stay visible
 map.createPane('baseCanvas').style.zIndex = 350;
 map.createPane('topCanvas').style.zIndex = 450;
 
-// ── Close a popover when clicking outside it or its trigger button ────────────
-function registerPopoverClickOutside(popId, fabId) {
-    document.addEventListener('click', (e) => {
-        const pop = document.getElementById(popId);
-        const fab = document.getElementById(fabId);
-        if (pop?.classList.contains('open') && !pop.contains(e.target) && !fab.contains(e.target)) {
-            pop.classList.remove('open');
-        }
-    });
-}
-
-// ── Map click hook registry ───────────────────────────────────────────────────
-// Feature files call addMapClickHook(fn) to register handlers that run before
-// the default click behaviour (radius centre). A handler returning true consumes
-// the click.
+// ── Clicks on the map ─────────────────────────────────────────────────────────
+// Whoever is waiting for a tap on the map (drawing the play area, setting the
+// seekers' position, adding a place) registers a handler; the first one that
+// returns true has taken the click. A click on a station arrives here too,
+// exactly at the station, with the station in e.station (busroutes.js).
 const _mapClickHooks = [];
 function addMapClickHook(fn) {
     _mapClickHooks.push(fn);
 }
+// True when somebody took the click
+function mapDispatchClick(e) {
+    for (const hook of _mapClickHooks) {
+        if (hook(e)) return true;
+    }
+    return false;
+}
+map.on('click', mapDispatchClick);
 
 // ── Switch map style ──────────────────────────────────────────────────────────
 function setTileLayer(key) {

@@ -12,9 +12,8 @@
 // A canvas does not know what is under the mouse and takes no clicks. Who
 // wants clicks on what they paint works them out themselves (busroutes.js).
 //
-// Stacking, bottom to top (map.js):  play area (dimming and outline) and
-// lines · everything else that is drawn on the map (radii, question shading,
-// POI areas) · stations · markers and popups.
+// Stacking, bottom to top (map.js):  shading, play area and lines · stations,
+// places and the pins of the questions · markers and popups.
 
 // Painted beyond the visible map on each side, as a share of its size, so
 // that dragging does not run into blank canvas at once
@@ -152,10 +151,7 @@ const MapCanvas = L.Layer.extend({
 });
 
 // ── The two canvases of the map ───────────────────────────────────────────────
-// Below everything else that is drawn on the map (radii, question shading,
-// POI areas): the play area and the transit lines. Above it: the station
-// dots. What is painted on them is added by gamezone.js and busroutes.js, in
-// the order the scripts load.
+// What is painted on them, and in which order, is set in qpaint.js.
 const baseCanvasPainters = [];
 const baseCanvas = new MapCanvas('baseCanvas', (ctx, view) => {
     for (const paint of baseCanvasPainters) paint(ctx, view);
@@ -175,9 +171,16 @@ const MAP_CLIP_MARGIN_PX = 16;
 // overlap the colour does not add up. Only what lies in the painted area is
 // handed to the canvas (zoomed in, that is a small part of a line).
 // dash: [on, off, …] in pixels for a dashed line.
-function canvasPaintPaths(ctx, view, paths, { color, weight, opacity, dash = null }) {
+// margin: how far beyond the canvas (px) lines are still drawn – more than
+// the default for very wide lines, whose edge reaches further than that.
+function canvasPaintPaths(
+    ctx,
+    view,
+    paths,
+    { color, weight, opacity, dash = null, margin: marginPx = MAP_CLIP_MARGIN_PX },
+) {
     const { scale, ox, oy, zoom } = view;
-    const margin = MAP_CLIP_MARGIN_PX / scale;
+    const margin = marginPx / scale;
     const box = [view.x0 - margin, view.y0 - margin, view.x1 + margin, view.y1 + margin];
     const [left, top, right, bottom] = box;
     let any = false;

@@ -1,6 +1,18 @@
 const CHANGELOG = [
     {
         date: '2026-12-10',
+        text: 'Rebuilt from the ground up for playing on a phone. All 80 questions of the game are there, sorted by category and game size: pick one, see what each possible answer would leave of the stations before you spend it, ask (the text for the hider is copied for you), then tap the answer. The map greys out what is ruled out and counts the stations that are still possible',
+    },
+    {
+        date: '2026-12-10',
+        text: 'A thermometer is started where you are and asked where you arrive; the answer timer, Veto, Randomize and "cannot answer" are built in, and so are the curses that touch questions. The Game page runs the round: hiding time, the hider\'s clock with pauses for late answers, time bonus, results',
+    },
+    {
+        date: '2026-12-10',
+        text: 'Stations page with everything that is still possible; a station can be ruled out by hand. Places the questions use (museums, parks, hospitals …) can be shown on the map, marked as "does not count" or added when one is missing. The map maker now sets the game size and which administrative divisions the game uses',
+    },
+    {
+        date: '2026-12-10',
         text: "A big network no longer slows the map down: transit lines, stations and the play area are painted in one go instead of as thousands of single shapes – panning and zooming all of a city's lines stays smooth, also on a phone",
     },
     {

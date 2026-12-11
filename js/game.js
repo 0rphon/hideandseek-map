@@ -8,9 +8,10 @@
 // name into a confirmation dialog (like deleting a repository on GitHub).
 //
 // The password is for the seekers. Without it, play mode is the lobby: it
-// shows the map the game is played on – play area, lines, stations, but none
-// of the questions and answers – so the hiders can check that their station
-// lies inside the play area. From there a game is joined, started or reset.
+// shows the map the game is played on – play area, lines, stations, the size
+// of the game, but none of the questions and answers – so the hiders can
+// check that their station lies inside the play area and see how big its
+// hiding zone is. From there a game is joined, started or reset.
 
 let gameInfo = null; // { id, name } of the game this device has joined
 let serverGame = null; // the game running on the server, joined or not
@@ -43,6 +44,7 @@ async function enterPlay() {
     // Stored token still valid → straight into the game
     if (serverGame && apiToken() && (await gameEnter())) return;
     await enterLobby();
+    showLanding();
     if (serverGame && !gateSeen(serverGame.id)) showGameGate();
 }
 
@@ -97,6 +99,7 @@ async function gameEnter() {
         gameBaseVersion = r.data.version;
         gameSync = 'ok';
         renderGamePanel();
+        showLanding();
 
         const hasView = restoreView();
         await applyStateLocked(gameBase, { fit: !hasView });
@@ -197,6 +200,7 @@ async function gamePollLoop(gameId) {
 // ── The joined game is gone (reset) or the token no longer fits ───────────────
 async function gameLost(kind, { silent = false } = {}) {
     if (!inGame()) return;
+    clearScratch();
     gameInfo = null;
     gameBase = null;
     apiSetToken(null);
@@ -204,6 +208,7 @@ async function gameLost(kind, { silent = false } = {}) {
     await refreshServerStatus();
     renderGamePanel();
     await enterLobby();
+    showLanding();
 
     if (!silent) {
         await infoDialog(
@@ -221,11 +226,13 @@ async function gameLeave() {
     if (!inGame()) return;
     markGateSeen(gameInfo.id); // no password dialog right after leaving
     const name = gameInfo.name;
+    clearScratch();
     gameInfo = null;
     gameBase = null;
     apiSetToken(null);
     renderGamePanel();
     await enterLobby();
+    showLanding();
     setStatus(tf('status_game_left', name), 'ok');
 }
 
@@ -254,50 +261,41 @@ async function gameWatchStatus() {
     if (serverGame && !gateSeen(serverGame.id) && !dialogOpen()) showGameGate();
 }
 
-// ── Sidebar panel ─────────────────────────────────────────────────────────────
+// ── The game panel ────────────────────────────────────────────────────────────
 function renderGamePanel() {
     applyModeUi();
     const el = document.getElementById('gamePanel');
+    const status = (dot, html) => `
+        <div class="game-status">
+            <span class="game-dot ${dot}"${dot === '' ? ' id="gameDot"' : ''}></span>
+            <span>${html}</span>
+        </div>`;
 
     if (inGame()) {
         el.innerHTML = `
-            <div class="game-status">
-                <span class="game-dot" id="gameDot"></span>
-                <span><b>${esc(gameInfo.name)}</b> · <span id="gameSyncText"></span></span>
-            </div>
+            ${status('', `<b>${esc(gameInfo.name)}</b> · <span id="gameSyncText"></span>`)}
             <div class="row">
-                <button class="ghost" style="flex:1" onclick="gameLeave()">${t('btn_game_leave')}</button>
-                <button class="ghost" style="flex:1" onclick="gameChangeMapDialog()">${t('btn_game_change_map')}</button>
+                <button class="ghost grow" onclick="gameLeave()">${t('btn_game_leave')}</button>
+                <button class="ghost grow" onclick="gameChangeMapDialog()">${t('btn_game_change_map')}</button>
             </div>
-            <button class="ghost game-danger" style="width:100%" onclick="gameResetDialog()">${t('btn_game_end')}</button>`;
+            <button class="ghost game-danger wide" onclick="gameResetDialog()">${t('btn_game_end')}</button>`;
         setGameSync(gameSync);
     } else if (serverGame) {
         el.innerHTML = `
-            <div class="game-status">
-                <span class="game-dot locked"></span>
-                <span>${tf('game_running', `<b>${esc(serverGame.name)}</b>`)}</span>
-            </div>
+            ${status('locked', tf('game_running', `<b>${esc(serverGame.name)}</b>`))}
             <div class="game-hint">${t(lobbyMap ? 'game_running_hint' : 'game_map_unavailable')}</div>
-            <div class="row">
-                <button style="flex:1" onclick="showGameGate()">${t('btn_game_join')}</button>
-                <button class="ghost game-danger" style="flex:1" onclick="gameResetDialog()">${t('btn_game_reset')}</button>
-            </div>`;
+            <button class="primary wide" onclick="showGameGate()">${t('btn_game_join')}</button>
+            <button class="ghost game-danger wide" onclick="gameResetDialog()">${t('btn_game_reset')}</button>`;
     } else if (mapList.length) {
         el.innerHTML = `
-            <div class="game-status">
-                <span class="game-dot local"></span>
-                <span>${t('game_none')}</span>
-            </div>
+            ${status('local', t('game_none'))}
             <div class="game-hint">${t('game_none_hint')}</div>
-            <button style="width:100%" onclick="gameStartDialog()">${t('btn_game_start')}</button>`;
+            <button class="primary wide" onclick="gameStartDialog()">${t('btn_game_start')}</button>`;
     } else {
         el.innerHTML = `
-            <div class="game-status">
-                <span class="game-dot local"></span>
-                <span>${t('game_none')}</span>
-            </div>
+            ${status('local', t('game_none'))}
             <div class="game-hint">${t('game_no_maps_hint')}</div>
-            <button style="width:100%" onclick="setMode('maker')">${t('btn_open_maker')}</button>`;
+            <button class="primary wide" onclick="setMode('maker')">${t('btn_open_maker')}</button>`;
     }
 }
 

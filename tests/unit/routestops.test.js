@@ -91,3 +91,108 @@ test('empty and malformed input gives no stops', () => {
     assert.deepEqual(extractRouteStops({ elements: [{ type: 'relation', id: 1 }] }), []);
     assert.deepEqual(extractRouteStops(null), []);
 });
+
+// ── The stations of the whole map ─────────────────────────────────────────────
+const { mergeLineStations, stopDistanceM } = require('../../js/routestops.js');
+
+test('lines that meet share one station; it lists all of them', () => {
+    const stop = (name, lat, lng) => ({ name, lat, lng });
+    const lines = [
+        {
+            ref: 'U2',
+            stops: [
+                stop('Alexanderplatz', 52.5215, 13.4112),
+                stop('Klosterstraße', 52.5172, 13.4125),
+            ],
+        },
+        // the other platform of the same station, 45 m away, under another name
+        {
+            ref: 'U8',
+            stops: [
+                stop('S+U Alexanderplatz', 52.5219, 13.4114),
+                stop('Jannowitzbrücke', 52.5152, 13.418),
+            ],
+        },
+        // … and the tram stop of the same name across the square, 250 m away
+        { ref: 'M4', stops: [stop('S+U Alexanderplatz', 52.5225, 13.415)] },
+    ];
+    const stations = mergeLineStations(lines);
+    assert.equal(stations.length, 3);
+    const alex = stations.find((s) => s.lines.length === 3);
+    assert.deepEqual(alex.lines, ['U2', 'U8', 'M4']);
+    assert.equal(alex.name, 'S+U Alexanderplatz'); // the name most of its stops carry
+    assert.equal(alex.stops.length, 3);
+    // in the middle of its stops, and it knows how far they are apart
+    for (const s of alex.stops) assert.ok(stopDistanceM(alex, s) <= alex.spread + 1e-6);
+    assert.ok(alex.spread > 100 && alex.spread < 250, String(alex.spread));
+    assert.equal(alex.id, `${alex.lat.toFixed(5)},${alex.lng.toFixed(5)}`);
+    assert.deepEqual(
+        stations.map((s) => s.name),
+        ['Jannowitzbrücke', 'Klosterstraße', 'S+U Alexanderplatz'],
+    );
+    // the stops themselves are handed back, not copies
+    assert.ok(alex.stops.includes(lines[0].stops[0]));
+});
+
+test('stations far apart stay apart, whatever they are called; no lines, no stations', () => {
+    const lines = [
+        {
+            ref: 'A',
+            stops: [
+                { name: 'Markt', lat: 52.5, lng: 13.4 },
+                { name: '', lat: 52.6, lng: 13.4 },
+            ],
+        },
+        {
+            ref: 'B',
+            stops: [
+                { name: 'Markt', lat: 52.51, lng: 13.4 },
+                { name: '', lat: 52.6003, lng: 13.4 },
+            ],
+        },
+    ];
+    const stations = mergeLineStations(lines);
+    // the two "Markt" are 1.1 km apart; the unnamed stops 33 m
+    assert.equal(stations.length, 3);
+    assert.deepEqual(
+        stations.filter((s) => s.name === 'Markt').map((s) => s.lines),
+        [['A'], ['B']],
+    );
+    assert.deepEqual(stations.find((s) => s.name === '').lines, ['A', 'B']);
+    assert.deepEqual(mergeLineStations([]), []);
+    assert.deepEqual(mergeLineStations([{ ref: 'A', stops: [] }]), []);
+});
+
+test('merging a whole network is quick and agrees with comparing every pair', () => {
+    // 3,000 stops on a grid of streets 150 m apart, in four lines
+    const lines = [0, 1, 2, 3].map((n) => ({ ref: `L${n}`, stops: [] }));
+    let seed = 7;
+    const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 3000; i++) {
+        lines[i % 4].stops.push({
+            name: rand() < 0.5 ? `Stop ${Math.floor(rand() * 400)}` : '',
+            lat: 52.4 + Math.floor(rand() * 150) * 0.00135,
+            lng: 13.2 + Math.floor(rand() * 150) * 0.0022,
+        });
+    }
+    const started = Date.now();
+    const stations = mergeLineStations(lines);
+    assert.ok(Date.now() - started < 1500);
+    assert.equal(
+        stations.reduce((n, s) => n + s.stops.length, 0),
+        3000,
+    );
+    // no two stations are left that the rules would have merged
+    for (let i = 0; i < stations.length; i += 7) {
+        for (const a of stations[i].stops) {
+            for (let j = 0; j < stations.length; j++) {
+                if (j === i) continue;
+                for (const b of stations[j].stops) {
+                    const d = stopDistanceM(a, b);
+                    const sameName = a.name !== '' && a.name.toLowerCase() === b.name.toLowerCase();
+                    assert.ok(!(d <= 60 || (sameName && d <= 400)), `${a.name} / ${b.name}: ${d}`);
+                }
+            }
+        }
+    }
+});

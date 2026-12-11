@@ -2,21 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#0d1117" />
     <title>Jet Lag Hide &amp; Seek – Map</title>
     <meta
       name="description"
-      content="Self-hosted map for Jet Lag: The Game – Hide &amp; Seek: build a map, then play one shared game on it."
+      content="Self-hosted companion for Jet Lag: The Game – Hide &amp; Seek: build a map, then play one shared game on it."
     />
 
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <link rel="stylesheet" href="style.css" />
-    <style id="print-page-size">
-      @page {
-        size: A4 portrait;
-        margin: 5mm;
-      }
-    </style>
 
     <script src="langs/de.js"></script>
     <script src="langs/en.js"></script>
@@ -26,1292 +24,419 @@
       const _activeLang =
         _storedLang === "de" || _storedLang === "en"
           ? _storedLang
-          : navigator.language?.startsWith("en")
-            ? "en"
-            : "de";
+          : navigator.language?.startsWith("de")
+            ? "de"
+            : "en";
       const LANG = _activeLang === "en" ? LANG_EN : LANG_DE;
       document.documentElement.lang = _activeLang;
     </script>
   </head>
 
-  <body>
-    <!-- ════════ MOBILE TOGGLE ════════ -->
-    <button id="menuToggle" onclick="openSidebar()" aria-label="Open menu">☰</button>
-    <!-- Mobile mirror of the sidebar status bar (hidden on desktop) -->
-    <div id="statusToast" aria-hidden="true"></div>
-    <div id="sidebarBackdrop" onclick="closeSidebar()"></div>
-
-    <!-- ════════ SIDEBAR ════════ -->
-    <div id="sidebar">
-      <div class="s-header">
-        <div
-          style="
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            margin-bottom: 8px;
-          "
-        >
-          <div>
-            <h1 data-i18n="app_title">Jet Lag Maps</h1>
-            <small data-i18n="app_subtitle">Hide &amp; Seek Map Tools</small>
-          </div>
-          <div style="display: flex; gap: 3px; flex-shrink: 0; align-items: center">
-            <button
-              id="unitKm"
-              style="font-size: 11px; padding: 3px 8px"
-              onclick="setUnits('metric')"
-              data-i18n="unit_km"
-            >
-              km
-            </button>
-            <button
-              id="unitMi"
-              class="ghost"
-              style="font-size: 11px; padding: 3px 8px"
-              onclick="setUnits('imperial')"
-              data-i18n="unit_mi"
-            >
-              mi
-            </button>
-            <button id="btnDE" style="font-size: 11px; padding: 3px 8px" onclick="switchLang('de')">
-              DE
-            </button>
-            <button
-              id="btnEN"
-              class="ghost"
-              style="font-size: 11px; padding: 3px 8px"
-              onclick="switchLang('en')"
-            >
-              EN
-            </button>
-            <button class="s-header-close" onclick="closeSidebar()" aria-label="close">✕</button>
-          </div>
-        </div>
-        <!-- The two modes (js/modes.js) -->
-        <div class="mode-tabs" role="tablist">
-          <button id="modeMaker" role="tab" onclick="setMode('maker')" data-i18n="mode_maker">
-            Map maker
-          </button>
-          <button id="modePlay" role="tab" onclick="setMode('play')" data-i18n="mode_play">
-            Play
-          </button>
-        </div>
-      </div>
-
-      <!-- Play: the one game on the server (js/game.js) -->
-      <div class="section play-only" id="gameSection">
-        <div class="section-title" data-i18n="sec_game">Game</div>
-        <div id="gamePanel"></div>
-      </div>
-
-      <!-- Map maker: the map being edited (js/maker.js) -->
-      <div class="section maker-only" id="makerSection">
-        <div class="section-title" data-i18n="sec_map">Map</div>
-        <div class="row">
-          <select
-            id="mapSelect"
-            onchange="makerPick(this.value)"
-            onfocus="mapsRefresh()"
-            style="flex: 1; min-width: 0"
-            data-i18n-title="map_select_title"
-            title="Saved maps"
-          >
-            <option value="">–</option>
-          </select>
-          <button
-            id="mapDeleteBtn"
-            class="danger"
-            onclick="makerDelete()"
-            data-i18n-title="btn_map_delete"
-            title="Delete"
-          >
-            🗑
-          </button>
-        </div>
-        <div class="row">
-          <input
-            type="text"
-            id="mapName"
-            maxlength="80"
-            data-i18n-placeholder="map_name_placeholder"
-            placeholder="Name of the map"
-          />
-          <button id="mapSaveBtn" onclick="makerSave()" data-i18n="btn_map_save">Save</button>
-        </div>
-        <div id="mapStatus" class="map-status"></div>
-        <!-- Progress of fetching the game data of a saved map (js/prefetch.js) -->
-        <div id="prefetchBox"></div>
-      </div>
-
-      <!-- City -->
-      <div class="section maker-only">
-        <div class="section-title" data-i18n="sec_city">City</div>
-        <div class="row">
-          <input type="text" id="cityInput" value="" placeholder="z.B. Oldenburg, Bremen …" />
-          <button onclick="searchCity()" data-i18n="btn_search">Search</button>
-        </div>
-        <div id="cityHint" style="font-size: 11px; color: #8b949e; margin-top: 2px"></div>
-      </div>
-
-      <!-- Game Zone -->
-      <div class="section maker-only">
-        <details class="layers-details">
-          <summary class="section-title" data-i18n="sec_gamezone">Game Area</summary>
-          <div style="font-size: 11px; color: #484f58; margin: 6px 0 8px" data-i18n="gz_hint">
-            Add every allowed place. Everything outside is dimmed and ignored by the checkers.
-          </div>
-          <div class="row">
-            <input
-              type="text"
-              id="gzInput"
-              data-i18n-placeholder="gz_placeholder"
-              placeholder="e.g. Wahnbek"
-            />
-            <button onclick="addGameZoneArea()" data-i18n="btn_gz_add">Add</button>
-          </div>
-          <div class="row" style="align-items: center">
-            <span
-              style="color: #8b949e; font-size: 11px; white-space: nowrap"
-              data-i18n="gz_radius_lbl"
-              >Radius if no boundary:</span
-            >
-            <input
-              type="number"
-              id="gzRadius"
-              value="2"
-              min="0.2"
-              max="50"
-              step="0.1"
-              style="max-width: 60px"
-            />
-            <span style="color: #8b949e; font-size: 11px; line-height: 28px">km</span>
-          </div>
-          <button
-            id="gzDrawBtn"
-            style="width: 100%; margin-bottom: 4px"
-            onclick="toggleGzDraw()"
-            data-i18n="btn_gz_draw"
-          >
-            Draw area
-          </button>
-          <div id="gzList"></div>
-          <button
-            class="ghost"
-            style="width: 100%; margin-top: 6px"
-            onclick="clearGameZone()"
-            data-i18n="btn_gz_clear"
-          >
-            Remove game area
-          </button>
-        </details>
-      </div>
-
-      <!-- Transit Routes (bus, tram, metro, train, ferry) -->
-      <div class="section not-lobby">
-        <details class="layers-details">
-          <summary class="section-title" data-i18n="sec_busroutes">Transit Lines</summary>
-          <div
-            class="maker-only"
-            style="font-size: 11px; color: #484f58; margin: 6px 0 8px"
-            data-i18n="busroute_hint"
-          >
-            Enter line number (e.g. 305, T1, M1, F1)
-          </div>
-          <div class="row maker-only">
-            <input
-              type="text"
-              id="busRouteInput"
-              placeholder="305 / T1 / F1"
-              style="flex: 1; max-width: 110px"
-            />
-            <button onclick="addBusRoute()" data-i18n="btn_add_route">Draw</button>
-          </div>
-          <!-- All rail lines of the city, one checkbox each (js/routepicker.js) -->
-          <div id="routeCatalog" class="maker-only"></div>
-          <label class="layer-row" for="routeStopsToggle" style="margin: 2px 0 4px">
-            <input
-              type="checkbox"
-              id="routeStopsToggle"
-              checked
-              onchange="setRouteStopsVisible(this.checked)"
-            />
-            <span class="layer-name" data-i18n="lbl_show_route_stops">Show stations</span>
-          </label>
-          <div id="busRouteList"></div>
-          <div class="maker-only" style="margin-top: 8px">
-            <button
-              class="ghost"
-              style="width: 100%"
-              onclick="clearAllBusRoutes()"
-              data-i18n="btn_clear_routes"
-            >
-              Remove all routes
-            </button>
-          </div>
-        </details>
-      </div>
-
-      <!-- Radius Tool -->
-      <div class="section game-only">
-        <details class="layers-details">
-          <summary class="section-title" data-i18n="sec_radius">Radius Tool</summary>
-
-          <div class="coord-display" id="clickCoords">
-            ↖ Auf die Karte klicken, um Mittelpunkt zu setzen
-          </div>
-
-          <div style="display: flex; gap: 4px; margin-bottom: 8px">
-            <button
-              id="tabSingle"
-              style="flex: 1; font-size: 12px"
-              onclick="setRadiusMode('single')"
-              data-i18n="tab_single"
-            >
-              Single
-            </button>
-            <button
-              id="tabInterval"
-              class="ghost"
-              style="flex: 1; font-size: 12px"
-              onclick="setRadiusMode('interval')"
-              data-i18n="tab_interval"
-            >
-              Interval
-            </button>
-          </div>
-
-          <!-- Single mode -->
-          <div id="modeSingle">
-            <div class="row">
-              <input
-                type="number"
-                id="radiusKm"
-                value="2"
-                min="0.1"
-                max="100"
-                step="0.1"
-                placeholder="km"
-                style="max-width: 80px"
-              />
-              <span id="unitLabelRadius" style="line-height: 31px; color: #8b949e; font-size: 12px"
-                >km Radius</span
-              >
-              <button onclick="drawRadius()" style="margin-left: auto" data-i18n="btn_draw">
-                Draw
-              </button>
-            </div>
-          </div>
-
-          <!-- Interval mode -->
-          <div id="modeInterval" style="display: none">
-            <div class="row" style="align-items: center">
-              <input
-                type="number"
-                id="intervalStep"
-                value="1"
-                min="0.1"
-                max="50"
-                step="0.1"
-                style="max-width: 65px"
-              />
-              <span id="unitLabelStep" style="color: #8b949e; font-size: 12px; white-space: nowrap"
-                >km Schritt,</span
-              >
-              <input
-                type="number"
-                id="intervalCount"
-                value="5"
-                min="2"
-                max="10"
-                step="1"
-                style="max-width: 50px"
-              />
-              <span data-i18n="lbl_rings" style="color: #8b949e; font-size: 12px">Ringe</span>
-            </div>
-            <button
-              style="width: 100%; margin-top: 4px"
-              onclick="drawRadius()"
-              data-i18n="btn_draw"
-            >
-              Draw
-            </button>
-          </div>
-
-          <div style="font-size: 11px; color: #484f58; margin: 8px 0 4px" data-i18n="manual_hint">
-            Or enter coordinates manually:
-          </div>
-          <div class="row">
-            <input type="text" id="manualLat" placeholder="Breite z.B. 53.1435" />
-            <input type="text" id="manualLng" placeholder="Länge z.B. 8.2146" />
-          </div>
-          <button
-            class="ghost"
-            style="width: 100%; margin-bottom: 4px"
-            onclick="useManualCoords()"
-            data-i18n="btn_use_coords"
-          >
-            Use coordinates
-          </button>
-
-          <div id="radiusList"></div>
-          <div style="margin-top: 8px">
-            <button
-              class="ghost"
-              style="width: 100%"
-              onclick="askClearAllRadii()"
-              data-i18n="btn_clear_radii"
-            >
-              Remove all radii
-            </button>
-          </div>
-        </details>
-      </div>
-
-      <!-- Radius Questions (yes/no) -->
-      <div class="section game-only">
-        <details class="layers-details">
-          <summary class="section-title" data-i18n="sec_rq">Radius Questions (Yes/No)</summary>
-          <div style="font-size: 11px; color: #484f58; margin: 6px 0 8px" data-i18n="rq_hint">
-            "Are you within N km?" — enter each question with its yes/no answer. The map shades
-            everything that is ruled out; the bright area is where the hider can still be.
-          </div>
-          <div id="rqCards"></div>
-          <button
-            style="width: 100%; margin-top: 4px"
-            onclick="addRadiusQuestion()"
-            data-i18n="btn_add_rq"
-          >
-            + Add question
-          </button>
-          <button
-            class="ghost"
-            style="width: 100%; margin-top: 6px"
-            onclick="askClearAllRadiusQuestions()"
-            data-i18n="btn_clear_rq"
-          >
-            Remove all questions
-          </button>
-        </details>
-      </div>
-
-      <!-- Admin Division Checker -->
-      <div class="section game-only">
-        <details class="layers-details">
-          <summary class="section-title" data-i18n="sec_admin">Admin Division</summary>
-          <div style="font-size: 11px; color: #484f58; margin: 6px 0 8px" data-i18n="admin_hint">
-            Set two points on the map to see if they share the same admin levels.
-          </div>
-          <button
-            id="adminBtn"
-            style="width: 100%; margin-bottom: 4px"
-            onclick="toggleAdminCheck()"
-            data-i18n="btn_admin_start"
-          >
-            Start checker
-          </button>
-          <div id="adminResult"></div>
-          <button
-            class="ghost"
-            style="width: 100%; margin-top: 6px"
-            onclick="clearAdminCheck()"
-            data-i18n="btn_admin_clear"
-          >
-            Clear result
-          </button>
-        </details>
-      </div>
-
-      <!-- Same Nearest Checker -->
-      <div class="section game-only">
-        <details class="layers-details">
-          <summary class="section-title" data-i18n="sec_nearest">Same Nearest</summary>
-          <div style="font-size: 11px; color: #484f58; margin: 6px 0 8px" data-i18n="nearest_hint">
-            Layer im Layer-Panel wählen, dann zwei Punkte eingeben.
-          </div>
-
-          <div class="nc-point-row">
-            <span class="nc-point-lbl">A</span>
-            <input
-              type="text"
-              id="ncLatA"
-              data-i18n-placeholder="lat_placeholder"
-              placeholder="Lat"
-              style="flex: 1; min-width: 0"
-            />
-            <input
-              type="text"
-              id="ncLngA"
-              data-i18n-placeholder="lng_placeholder"
-              placeholder="Lng"
-              style="flex: 1; min-width: 0"
-            />
-            <button
-              id="ncPickA"
-              class="nc-pick-btn"
-              onclick="
-                event.stopPropagation();
-                ncStartPick('A');
-              "
-              data-i18n-title="nc_pick_title"
-              title="Auf Karte klicken"
-            >
-              📍
-            </button>
-          </div>
-          <div class="nc-point-row">
-            <span class="nc-point-lbl">B</span>
-            <input
-              type="text"
-              id="ncLatB"
-              data-i18n-placeholder="lat_placeholder"
-              placeholder="Lat"
-              style="flex: 1; min-width: 0"
-            />
-            <input
-              type="text"
-              id="ncLngB"
-              data-i18n-placeholder="lng_placeholder"
-              placeholder="Lng"
-              style="flex: 1; min-width: 0"
-            />
-            <button
-              id="ncPickB"
-              class="nc-pick-btn"
-              onclick="
-                event.stopPropagation();
-                ncStartPick('B');
-              "
-              data-i18n-title="nc_pick_title"
-              title="Auf Karte klicken"
-            >
-              📍
-            </button>
-          </div>
-
-          <button
-            id="ncBtn"
-            style="width: 100%; margin: 6px 0 4px"
-            onclick="runNearestCheck()"
-            data-i18n="btn_nc_start"
-          >
-            Prüfen
-          </button>
-          <div id="ncResult"></div>
-          <button
-            class="ghost"
-            style="width: 100%; margin-top: 6px"
-            onclick="clearNearestChecker()"
-            data-i18n="btn_nc_clear"
-          >
-            Löschen
-          </button>
-        </details>
-      </div>
-
-      <!-- Station Name Length -->
-      <div class="section game-only">
-        <details class="layers-details">
-          <summary class="section-title" data-i18n="sec_stationlen">Station Name Length</summary>
-          <div
-            style="font-size: 11px; color: #484f58; margin: 6px 0 8px"
-            data-i18n="stationlen_hint"
-          >
-            "Our station's name has N characters – yours too?" Spaces and hyphens count.
-          </div>
-          <div class="sl-types-label" data-i18n="sl_types">Counts as a station:</div>
-          <div class="sl-types">
-            <label class="sl-type">
-              <input type="checkbox" id="slType-train" checked />
-              <span data-i18n="sl_type_train">🚆 Train stations</span>
-            </label>
-            <label class="sl-type">
-              <input type="checkbox" id="slType-subway" checked />
-              <span data-i18n="sl_type_subway">🚇 Subway / metro</span>
-            </label>
-            <label class="sl-type">
-              <input type="checkbox" id="slType-tram" checked />
-              <span data-i18n="sl_type_tram">🚊 Tram stops</span>
-            </label>
-            <label class="sl-type">
-              <input type="checkbox" id="slType-busstation" checked />
-              <span data-i18n="sl_type_busstation">🚏 Bus stations</span>
-            </label>
-            <label class="sl-type">
-              <input type="checkbox" id="slType-busstop" />
-              <span data-i18n="sl_type_busstop">🚌 Bus stops</span>
-            </label>
-          </div>
-          <div class="row" style="align-items: center">
-            <input
-              type="number"
-              id="slLen"
-              min="1"
-              max="99"
-              step="1"
-              placeholder="8"
-              style="max-width: 70px"
-            />
-            <span style="color: #8b949e; font-size: 12px" data-i18n="sl_chars">characters</span>
-          </div>
-          <div style="display: flex; gap: 4px; align-items: center; margin: 8px 0">
-            <span style="color: #8b949e; font-size: 12px; white-space: nowrap" data-i18n="sl_answer"
-              >Answer:</span
-            >
-            <button
-              id="slAnsYes"
-              style="flex: 1; font-size: 12px"
-              onclick="setSlAnswer(true)"
-              data-i18n="sl_yes"
-            >
-              Yes
-            </button>
-            <button
-              id="slAnsNo"
-              class="ghost"
-              style="flex: 1; font-size: 12px"
-              onclick="setSlAnswer(false)"
-              data-i18n="sl_no"
-            >
-              No
-            </button>
-          </div>
-          <button
-            id="slBtn"
-            style="width: 100%; margin-bottom: 4px"
-            onclick="runStationLengthCheck()"
-            data-i18n="btn_sl_start"
-          >
-            Check
-          </button>
-          <div id="slResult"></div>
-          <button
-            class="ghost"
-            style="width: 100%; margin-top: 6px"
-            onclick="clearStationLength()"
-            data-i18n="btn_sl_clear"
-          >
-            Clear
-          </button>
-        </details>
-      </div>
-
-      <!-- Questions / Tentacles -->
-      <div class="section game-only">
-        <details class="layers-details">
-          <summary class="section-title" data-i18n="sec_questions">Tentacles</summary>
-          <div id="tentacleCards"></div>
-          <button
-            style="width: 100%; margin-top: 4px"
-            onclick="addTentacleQuestion()"
-            data-i18n="btn_add_question"
-          >
-            + Add Tentacle
-          </button>
-        </details>
-      </div>
-
-      <!-- Nearest POI -->
-      <div class="section game-only">
-        <details class="layers-details">
-          <summary class="section-title" data-i18n="sec_nearest_poi">Nearest POIs</summary>
-          <div
-            style="font-size: 11px; color: #484f58; margin: 6px 0 8px"
-            data-i18n="nearest_poi_hint"
-          >
-            Click a point on the map to see distances to nearby POIs.
-          </div>
-          <button
-            id="npBtn"
-            style="width: 100%; margin-bottom: 4px"
-            onclick="toggleNearestPOI()"
-            data-i18n="btn_np_start"
-          >
-            Find nearest POIs
-          </button>
-          <div id="npResult"></div>
-          <button
-            class="ghost"
-            style="width: 100%; margin-top: 6px"
-            onclick="clearNearestPOI()"
-            data-i18n="btn_np_clear"
-          >
-            Clear
-          </button>
-        </details>
-      </div>
-
-      <!-- Distance & Direction -->
-      <div class="section not-lobby">
-        <details class="layers-details">
-          <summary class="section-title" data-i18n="sec_measure">Distance &amp; Direction</summary>
-          <div style="font-size: 11px; color: #484f58; margin: 6px 0 8px" data-i18n="measure_hint">
-            Click two points on the map – A then B.
-          </div>
-          <button
-            id="measBtn"
-            style="width: 100%"
-            onclick="toggleMeasure()"
-            data-i18n="btn_measure_start"
-          >
-            Start measuring
-          </button>
-          <div class="meas-result" id="measResult"></div>
-          <button
-            class="ghost"
-            style="width: 100%; margin-top: 6px"
-            onclick="clearMeasure()"
-            data-i18n="btn_clear_meas"
-          >
-            Clear measurement
-          </button>
-        </details>
-      </div>
-
-      <!-- Resets -->
-      <div class="section game-only">
-        <button
-          class="danger"
-          style="width: 100%"
-          onclick="askClearQuestions()"
-          data-i18n="btn_clear_questions"
-        >
-          Remove all questions
-        </button>
-      </div>
-      <div class="section maker-only">
-        <button
-          class="danger"
-          style="width: 100%"
-          onclick="clearMapSetup()"
-          data-i18n="btn_clear_map"
-        >
-          Empty the map
-        </button>
-      </div>
-
-      <!-- Changelog -->
-      <div class="section cl-section">
-        <details class="layers-details">
-          <summary class="section-title" style="margin-bottom: 0">
-            <span data-i18n="sec_changelog">Changelog</span>
-            <span class="cl-badge"
-              ><span data-i18n="changelog_last">Last update:</span>
-              <span id="changelogLastDate"></span
-            ></span>
-          </summary>
-          <div id="changelogList" class="cl-list"></div>
-        </details>
-      </div>
-
-      <div id="status">Bereit</div>
-    </div>
-
-    <!-- ════════ MAP ════════ -->
+  <body class="mode-boot">
     <div id="map"></div>
 
-    <!-- ════════ MAP MENU (lower right) ════════ -->
-    <!-- One button; the map tools unfold above it and fold away again. -->
-    <div id="mapMenu">
-      <div id="mapMenuItems" role="menu">
-        <button
-          id="locateFab"
-          class="mm-item"
-          role="menuitem"
-          onclick="mapMenuPick(toggleGeolocate)"
-        >
-          <span class="mm-ico">🎯</span><span data-i18n="fab_locate_title">Show my location</span>
-        </button>
-        <button
-          id="layerFab"
-          class="mm-item"
-          role="menuitem"
-          onclick="mapMenuPick(toggleLayerPanel)"
-        >
-          <span class="mm-ico">📍</span><span data-i18n="fab_layer_title">POI Layers</span
-          ><span id="layerFabBadge" class="layer-fab-badge"></span>
-        </button>
-        <button
-          id="boundaryFab"
-          class="mm-item"
-          role="menuitem"
-          onclick="mapMenuPick(toggleBoundaryPopover)"
-        >
-          <span class="mm-ico">🗂</span
-          ><span data-i18n="fab_boundary_title">Zones &amp; Admin Levels</span>
-        </button>
-        <button
-          id="styleFab"
-          class="mm-item"
-          role="menuitem"
-          onclick="mapMenuPick(toggleStylePopover)"
-        >
-          <span class="mm-ico">🗺</span><span data-i18n="fab_style_title">Choose map style</span>
-        </button>
-        <button id="printFab" class="mm-item" role="menuitem" onclick="mapMenuPick(printMap)">
-          <span class="mm-ico">🖨</span><span data-i18n="fab_print_title">Print / Save as PDF</span>
-        </button>
-      </div>
+    <!-- ════════ ON THE MAP: what is left, the clock, my position ════════ -->
+    <div id="topbar">
+      <button id="chipStations" class="chip game-only" onclick="showTab('stations')"></button>
+      <button id="chipClock" class="chip game-only" onclick="showTab('game')"></button>
+      <span class="spacer"></span>
       <button
-        id="mapMenuFab"
-        onclick="toggleMapMenu()"
-        data-i18n-title="fab_menu_title"
-        title="Map menu"
-        aria-label="Map menu"
-        aria-haspopup="menu"
-        aria-expanded="false"
+        id="locateBtn"
+        class="round-btn"
+        onclick="toggleGeolocate()"
+        data-i18n-title="btn_locate"
       >
-        ⚙
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <circle cx="12" cy="12" r="3.2" fill="currentColor" />
+          <circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="2" />
+          <path
+            d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+          />
+        </svg>
       </button>
     </div>
+    <div id="status" role="status"></div>
 
-    <div id="boundaryPopover">
-      <div class="pp-label" data-i18n="bnd_zones">Zones</div>
-      <button class="bnd-opt" id="bnd-plz" onclick="toggleBoundaryLayer('plz')">
-        <span class="bnd-dot" style="background: #229890; border: 1px solid #156b64"></span>
-        <span data-i18n="lyr_plz">Postal Codes</span>
-      </button>
-      <div class="pp-sep"></div>
-      <div class="pp-label" data-i18n="bnd_admin">Admin Levels</div>
-      <button class="bnd-opt" id="bnd-admin1" onclick="toggleBoundaryLayer('admin1')">
-        <span class="bnd-dot" style="background: #a68500"></span>
-        <span data-i18n="lyr_admin1">Level 1 (Suburb)</span>
-      </button>
-      <button class="bnd-opt" id="bnd-admin2" onclick="toggleBoundaryLayer('admin2')">
-        <span class="bnd-dot" style="background: #e36206"></span>
-        <span data-i18n="lyr_admin2">Level 2 (City)</span>
-      </button>
-      <button class="bnd-opt" id="bnd-admin3" onclick="toggleBoundaryLayer('admin3')">
-        <span class="bnd-dot" style="background: #2289ff"></span>
-        <span data-i18n="lyr_admin3">Level 3 (County)</span>
-      </button>
-      <button class="bnd-opt" id="bnd-admin4" onclick="toggleBoundaryLayer('admin4')">
-        <span class="bnd-dot" style="background: #ae63ff"></span>
-        <span data-i18n="lyr_admin4">Level 4 (State)</span>
-      </button>
-    </div>
+    <!-- ════════ ASK / ANSWER CARD (during a game) ════════ -->
+    <div id="hud" class="game-only"></div>
 
-    <div id="stylePopover">
-      <div class="pp-label" data-i18n="style_label">Map style</div>
-      <button
-        class="style-opt active"
-        data-tile="osm"
-        onclick="selectStyle(this, 'osm')"
-        data-i18n="style_osm"
-      >
-        OSM Standard
-      </button>
-      <button
-        class="style-opt"
-        data-tile="positron"
-        onclick="selectStyle(this, 'positron')"
-        data-i18n="style_light"
-      >
-        ☀️ Light (Positron)
-      </button>
-      <button
-        class="style-opt"
-        data-tile="dark"
-        onclick="selectStyle(this, 'dark')"
-        data-i18n="style_dark"
-      >
-        🌑 Dark
-      </button>
-      <button
-        class="style-opt"
-        data-tile="voyager"
-        onclick="selectStyle(this, 'voyager')"
-        data-i18n="style_voyager"
-      >
-        🧭 Voyager
-      </button>
-      <button
-        class="style-opt"
-        data-tile="satellite"
-        onclick="selectStyle(this, 'satellite')"
-        data-i18n="style_satellite"
-      >
-        🛰 Satellite
-      </button>
-      <button
-        class="style-opt"
-        data-tile="opnv"
-        onclick="selectStyle(this, 'opnv')"
-        data-i18n="style_opnv"
-      >
-        🚌 Public Transport
-      </button>
-      <div class="pp-sep"></div>
-      <div class="pp-label" data-i18n="color_mode_label">Colour palette</div>
-      <button
-        class="style-opt color-mode-btn"
-        data-mode="default"
-        onclick="setColorMode('default')"
-        data-i18n="color_mode_default"
-      >
-        Default
-      </button>
-      <button
-        class="style-opt color-mode-btn"
-        data-mode="colorblind"
-        onclick="setColorMode('colorblind')"
-        data-i18n="color_mode_cb"
-      >
-        Colour-blind safe
-      </button>
-    </div>
+    <!-- ════════ THE PANEL: a bottom sheet on a phone, a column on a wide screen ════════ -->
+    <section id="sheet" aria-label="Panel">
+      <button id="sheetHandle" type="button" data-i18n-title="btn_sheet_size"><span></span></button>
+      <div id="sheetBody">
+        <!-- ──────── Map maker ──────── -->
+        <div class="page" data-page="setup">
+          <div class="mode-switch" role="tablist">
+            <button role="tab" data-mode="play" onclick="setMode('play')" data-i18n="mode_play">
+              Play
+            </button>
+            <button role="tab" data-mode="maker" onclick="setMode('maker')" data-i18n="mode_maker">
+              Map maker
+            </button>
+          </div>
 
-    <div id="layerPanel">
-      <div class="lp-header">
-        <span class="pp-label" style="margin: 0" data-i18n="sec_layers">Layers</span>
-        <div style="display: flex; gap: 5px; align-items: center">
-          <button
-            class="ghost"
-            style="font-size: 11px; padding: 2px 8px; white-space: nowrap"
-            onclick="clearAllLayers()"
-            data-i18n="btn_clear_layers"
-          >
-            Remove all layers
+          <div class="card" id="makerSection">
+            <h2 data-i18n="sec_map">Map</h2>
+            <div class="row">
+              <select
+                id="mapSelect"
+                class="grow"
+                onchange="makerPick(this.value)"
+                data-i18n-title="map_select_title"
+              ></select>
+              <button
+                id="mapDeleteBtn"
+                class="ghost danger"
+                onclick="makerDelete()"
+                data-i18n-title="btn_map_delete"
+              >
+                ✕
+              </button>
+            </div>
+            <div class="row">
+              <input
+                type="text"
+                id="mapName"
+                class="grow"
+                maxlength="60"
+                data-i18n-placeholder="map_name_placeholder"
+              />
+              <button id="mapSaveBtn" onclick="makerSave()" data-i18n="btn_map_save">Save</button>
+            </div>
+            <div id="mapStatus" class="map-status"></div>
+            <div id="prefetchBox"></div>
+          </div>
+
+          <div class="card">
+            <h2 data-i18n="sec_city">City</h2>
+            <div class="row">
+              <input
+                type="text"
+                id="cityInput"
+                class="grow"
+                enterkeyhint="search"
+                data-i18n-placeholder="city_placeholder"
+              />
+              <button onclick="searchCity()" data-i18n="btn_search">Search</button>
+            </div>
+            <div id="cityHint" class="hint"></div>
+          </div>
+
+          <div class="card">
+            <h2 data-i18n="sec_size">Game size</h2>
+            <div id="sizePicker" class="seg">
+              <button data-size="S" onclick="sizeSet('S')" data-i18n="size_S">Small</button>
+              <button data-size="M" onclick="sizeSet('M')" data-i18n="size_M">Medium</button>
+              <button data-size="L" onclick="sizeSet('L')" data-i18n="size_L">Large</button>
+            </div>
+            <div id="sizeFacts" class="hint"></div>
+          </div>
+
+          <div class="card">
+            <h2 data-i18n="sec_gamezone">Play area</h2>
+            <p class="hint" data-i18n="gz_hint"></p>
+            <div class="row">
+              <input
+                type="text"
+                id="gzInput"
+                class="grow"
+                enterkeyhint="search"
+                data-i18n-placeholder="gz_placeholder"
+              />
+              <button onclick="addGameZoneArea()" data-i18n="btn_add">Add</button>
+            </div>
+            <label class="row hint">
+              <span data-i18n="gz_radius_label"></span>
+              <input type="number" id="gzRadius" value="2" min="0.1" step="0.1" class="narrow" />
+              <span>km</span>
+            </label>
+            <button id="gzDrawBtn" class="ghost wide" onclick="toggleGzDraw()"></button>
+            <div id="gzList" class="items"></div>
+            <button class="ghost danger wide" onclick="clearGameZone()" data-i18n="btn_clear_gz">
+              Remove all areas
+            </button>
+          </div>
+
+          <div id="linesSlotMaker"></div>
+
+          <div class="card">
+            <h2 data-i18n="sec_divisions">Administrative divisions</h2>
+            <p class="hint" data-i18n="adm_hint"></p>
+            <div id="admBox"></div>
+          </div>
+        </div>
+
+        <!-- ──────── Play: the game ──────── -->
+        <div class="page" data-page="game">
+          <div class="mode-switch" role="tablist">
+            <button role="tab" data-mode="play" onclick="setMode('play')" data-i18n="mode_play">
+              Play
+            </button>
+            <button role="tab" data-mode="maker" onclick="setMode('maker')" data-i18n="mode_maker">
+              Map maker
+            </button>
+          </div>
+
+          <div class="card game-only" id="roundCard"></div>
+          <div class="card game-only" id="resultsCard"></div>
+          <div class="card game-only" id="cardsCard"></div>
+
+          <div class="card" id="gameSection">
+            <h2 data-i18n="sec_game">Game</h2>
+            <div id="gamePanel"></div>
+          </div>
+
+          <div class="card viewing-or-game" id="mapFacts"></div>
+          <div id="linesSlotGame" class="game-only"></div>
+        </div>
+
+        <!-- ──────── Play: questions ──────── -->
+        <div class="page" data-page="questions">
+          <div id="qPending"></div>
+          <button id="qAskBtn" class="primary wide big" onclick="qAskOpen()" data-i18n="btn_ask">
+            Ask a question
           </button>
-          <button
-            onclick="toggleLayerPanel()"
-            style="
-              background: none;
-              border: none;
-              color: #8b949e;
-              font-size: 16px;
-              cursor: pointer;
-              padding: 0 4px;
-              font-weight: 400;
-              line-height: 1;
-            "
-          >
-            ✕
-          </button>
+          <div id="qLog"></div>
+        </div>
+
+        <!-- ──────── Play: choosing a question ──────── -->
+        <div class="page" data-page="ask">
+          <div class="page-head">
+            <button class="ghost" onclick="showTab('questions')" data-i18n-title="btn_back">
+              ←
+            </button>
+            <h2 data-i18n="ask_title">Ask a question</h2>
+          </div>
+          <div id="qWhere"></div>
+          <div id="qCats" class="cats"></div>
+          <div id="qCatInfo" class="hint"></div>
+          <div id="qPickList"></div>
+        </div>
+
+        <!-- ──────── Stations ──────── -->
+        <div class="page" data-page="stations">
+          <div id="stSummary"></div>
+          <div class="row">
+            <input
+              type="search"
+              id="stSearch"
+              class="grow"
+              enterkeyhint="search"
+              data-i18n-placeholder="st_search"
+            />
+          </div>
+          <div id="stFilter" class="seg game-only">
+            <button data-filter="in" data-i18n="st_filter_in">Possible</button>
+            <button data-filter="out" data-i18n="st_filter_out">Ruled out</button>
+            <button data-filter="all" data-i18n="st_filter_all">All</button>
+          </div>
+          <div id="stList" class="items"></div>
+        </div>
+
+        <!-- ──────── More ──────── -->
+        <div class="page" data-page="more">
+          <div class="card">
+            <h2 data-i18n="sec_places">Places on the map</h2>
+            <p class="hint" data-i18n="places_hint"></p>
+            <div id="placeList"></div>
+            <button
+              id="placeAddBtn"
+              class="ghost wide game-only"
+              onclick="placeAddStart()"
+              data-i18n="btn_place_add"
+            >
+              Add a missing place
+            </button>
+          </div>
+
+          <div class="card">
+            <h2 data-i18n="sec_display">Display</h2>
+            <label class="field">
+              <span data-i18n="lbl_map_style">Map style</span>
+              <select id="styleSelect" onchange="selectStyle(this.value)">
+                <option value="osm">OpenStreetMap</option>
+                <option value="positron">Light</option>
+                <option value="dark">Dark</option>
+                <option value="voyager">Voyager</option>
+                <option value="satellite">Satellite</option>
+                <option value="opnv">ÖPNV</option>
+              </select>
+            </label>
+            <label class="check">
+              <input
+                type="checkbox"
+                id="routeStopsToggle"
+                checked
+                onchange="setRouteStopsVisible(this.checked)"
+              />
+              <span data-i18n="lbl_route_stops">Show stations</span>
+            </label>
+            <div class="field">
+              <span data-i18n="lbl_units">Distances</span>
+              <div class="seg" id="unitPicker">
+                <button data-unit="metric" onclick="setUnits('metric')">km</button>
+                <button data-unit="imperial" onclick="setUnits('imperial')">mi</button>
+              </div>
+            </div>
+            <div class="field">
+              <span data-i18n="lbl_language">Language</span>
+              <div class="seg" id="langPicker">
+                <button data-lang="en" onclick="switchLang('en')">English</button>
+                <button data-lang="de" onclick="switchLang('de')">Deutsch</button>
+              </div>
+            </div>
+            <div class="field">
+              <span data-i18n="lbl_colors">Line colours</span>
+              <div class="seg" id="colorPicker">
+                <button
+                  class="color-mode-btn"
+                  data-mode="default"
+                  onclick="setColorMode('default')"
+                  data-i18n="color_default"
+                >
+                  Default
+                </button>
+                <button
+                  class="color-mode-btn"
+                  data-mode="colorblind"
+                  onclick="setColorMode('colorblind')"
+                  data-i18n="color_colorblind"
+                >
+                  Colour-blind safe
+                </button>
+              </div>
+            </div>
+            <button class="ghost wide" onclick="printMap()" data-i18n="btn_print">
+              Print the map
+            </button>
+          </div>
+
+          <div class="card">
+            <details>
+              <summary>
+                <span data-i18n="sec_changelog">What's new</span>
+                <span id="changelogLastDate" class="muted"></span>
+              </summary>
+              <div id="changelogList" class="cl-list"></div>
+            </details>
+          </div>
+
+          <div class="card about">
+            <p data-i18n="about_1"></p>
+            <p data-i18n="about_2"></p>
+            <p>
+              <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
+                >© OpenStreetMap</a
+              >
+              ·
+              <a href="https://github.com/cniehaus/hideandseek-map" target="_blank" rel="noopener"
+                >cniehaus/hideandseek-map</a
+              >
+            </p>
+          </div>
         </div>
       </div>
-      <div class="lp-body">
-        <label class="layer-row" for="lyr-hospitals">
-          <input
-            type="checkbox"
-            id="lyr-hospitals"
-            onchange="toggleLayer('hospitals', this.checked)"
-          />
-          <div class="dot" style="background: #ff4138"></div>
-          <span class="layer-name" data-i18n="lyr_hospitals">Hospitals</span>
-          <span class="layer-count" id="cnt-hospitals"></span>
-        </label>
-        <label class="layer-row" for="lyr-stations">
-          <input
-            type="checkbox"
-            id="lyr-stations"
-            onchange="toggleLayer('stations', this.checked)"
-          />
-          <div class="dot" style="background: #2289ff"></div>
-          <span class="layer-name" data-i18n="lyr_stations">Train &amp; Tram Stations</span>
-          <span class="layer-count" id="cnt-stations"></span>
-        </label>
-        <label class="layer-row" for="lyr-attractions">
-          <input
-            type="checkbox"
-            id="lyr-attractions"
-            onchange="toggleLayer('attractions', this.checked)"
-          />
-          <div class="dot" style="background: #de6800"></div>
-          <span class="layer-name" data-i18n="lyr_attractions">Attractions</span>
-          <span class="layer-count" id="cnt-attractions"></span>
-        </label>
-        <label class="layer-row" for="lyr-parks">
-          <input type="checkbox" id="lyr-parks" onchange="toggleLayer('parks', this.checked)" />
-          <div class="dot" style="background: #2c9e3c"></div>
-          <span class="layer-name" data-i18n="lyr_parks">City Parks</span>
-          <span class="layer-count" id="cnt-parks"></span>
-        </label>
-        <label class="layer-row" for="lyr-greenspaces">
-          <input
-            type="checkbox"
-            id="lyr-greenspaces"
-            onchange="toggleLayer('greenspaces', this.checked)"
-          />
-          <div class="dot" style="background: #86efac"></div>
-          <span class="layer-name" data-i18n="lyr_greenspaces">Green Spaces</span>
-          <span class="layer-count" id="cnt-greenspaces"></span>
-        </label>
-        <label class="layer-row" for="lyr-shopping">
-          <input
-            type="checkbox"
-            id="lyr-shopping"
-            onchange="toggleLayer('shopping', this.checked)"
-          />
-          <div class="dot" style="background: #ae63ff"></div>
-          <span class="layer-name" data-i18n="lyr_shopping">Shopping Centres</span>
-          <span class="layer-count" id="cnt-shopping"></span>
-        </label>
-        <label class="layer-row" for="lyr-busstops">
-          <input
-            type="checkbox"
-            id="lyr-busstops"
-            onchange="toggleLayer('busstops', this.checked)"
-          />
-          <div class="dot" style="background: #a68500"></div>
-          <span class="layer-name" data-i18n="lyr_busstops">Bus Stops</span>
-          <span class="layer-count" id="cnt-busstops"></span>
-        </label>
-        <label class="layer-row" for="lyr-cinema">
-          <input type="checkbox" id="lyr-cinema" onchange="toggleLayer('cinema', this.checked)" />
-          <div class="dot" style="background: #e32cff"></div>
-          <span class="layer-name" data-i18n="lyr_cinema">Cinemas</span>
-          <span class="layer-count" id="cnt-cinema"></span>
-        </label>
-        <label class="layer-row" for="lyr-zoo">
-          <input type="checkbox" id="lyr-zoo" onchange="toggleLayer('zoo', this.checked)" />
-          <div class="dot" style="background: #63980b"></div>
-          <span class="layer-name" data-i18n="lyr_zoo">Zoos</span>
-          <span class="layer-count" id="cnt-zoo"></span>
-        </label>
-        <label class="layer-row" for="lyr-townhall">
-          <input
-            type="checkbox"
-            id="lyr-townhall"
-            onchange="toggleLayer('townhall', this.checked)"
-          />
-          <div class="dot" style="background: #e06500"></div>
-          <span class="layer-name" data-i18n="lyr_townhall">Town Halls</span>
-          <span class="layer-count" id="cnt-townhall"></span>
-        </label>
-        <label class="layer-row" for="lyr-coastline">
-          <input
-            type="checkbox"
-            id="lyr-coastline"
-            onchange="toggleLayer('coastline', this.checked)"
-          />
-          <div class="dot" style="background: #1e40af"></div>
-          <span class="layer-name" data-i18n="lyr_coastline">Coastline</span>
-          <span class="layer-count" id="cnt-coastline"></span>
-        </label>
-        <label class="layer-row" for="lyr-water">
-          <input type="checkbox" id="lyr-water" onchange="toggleLayer('water', this.checked)" />
-          <div class="dot" style="background: #0091d2; border: 1px solid #006494"></div>
-          <span class="layer-name" data-i18n="lyr_water">Water Bodies</span>
-          <span class="layer-count" id="cnt-water"></span>
-        </label>
-        <label class="layer-row" for="lyr-aquarium">
-          <input
-            type="checkbox"
-            id="lyr-aquarium"
-            onchange="toggleLayer('aquarium', this.checked)"
-          />
-          <div class="dot" style="background: #0097b1"></div>
-          <span class="layer-name" data-i18n="lyr_aquarium">Aquariums</span>
-          <span class="layer-count" id="cnt-aquarium"></span>
-        </label>
-        <label class="layer-row" for="lyr-library">
-          <input type="checkbox" id="lyr-library" onchange="toggleLayer('library', this.checked)" />
-          <div class="dot" style="background: #936fff"></div>
-          <span class="layer-name" data-i18n="lyr_library">Libraries</span>
-          <span class="layer-count" id="cnt-library"></span>
-        </label>
-        <label class="layer-row" for="lyr-golf">
-          <input type="checkbox" id="lyr-golf" onchange="toggleLayer('golf', this.checked)" />
-          <div class="dot" style="background: #5f9708"></div>
-          <span class="layer-name" data-i18n="lyr_golf">Golf Courses</span>
-          <span class="layer-count" id="cnt-golf"></span>
-        </label>
-        <label class="layer-row" for="lyr-stadium">
-          <input type="checkbox" id="lyr-stadium" onchange="toggleLayer('stadium', this.checked)" />
-          <div class="dot" style="background: #f43f5e"></div>
-          <span class="layer-name" data-i18n="lyr_stadium">Stadiums</span>
-          <span class="layer-count" id="cnt-stadium"></span>
-        </label>
-        <label class="layer-row" for="lyr-embassy">
-          <input type="checkbox" id="lyr-embassy" onchange="toggleLayer('embassy', this.checked)" />
-          <div class="dot" style="background: #c07900"></div>
-          <span class="layer-name" data-i18n="lyr_embassy">Embassies</span>
-          <span class="layer-count" id="cnt-embassy"></span>
-        </label>
-        <label class="layer-row" for="lyr-consulate">
-          <input
-            type="checkbox"
-            id="lyr-consulate"
-            onchange="toggleLayer('consulate', this.checked)"
-          />
-          <div class="dot" style="background: #d06f00"></div>
-          <span class="layer-name" data-i18n="lyr_consulate">Consulates</span>
-          <span class="layer-count" id="cnt-consulate"></span>
-        </label>
-        <label class="layer-row" for="lyr-cemetery">
-          <input
-            type="checkbox"
-            id="lyr-cemetery"
-            onchange="toggleLayer('cemetery', this.checked)"
-          />
-          <div class="dot" style="background: #6b7280"></div>
-          <span class="layer-name" data-i18n="lyr_cemetery">Cemeteries</span>
-          <span class="layer-count" id="cnt-cemetery"></span>
-        </label>
-        <label class="layer-row" for="lyr-swimmingpool">
-          <input
-            type="checkbox"
-            id="lyr-swimmingpool"
-            onchange="toggleLayer('swimmingpool', this.checked)"
-          />
-          <div class="dot" style="background: #0497ad"></div>
-          <span class="layer-name" data-i18n="lyr_swimmingpool">Swimming Pools</span>
-          <span class="layer-count" id="cnt-swimmingpool"></span>
-        </label>
-        <label class="layer-row" for="lyr-police">
-          <input type="checkbox" id="lyr-police" onchange="toggleLayer('police', this.checked)" />
-          <div class="dot" style="background: #6366f1"></div>
-          <span class="layer-name" data-i18n="lyr_police">Police Stations</span>
-          <span class="layer-count" id="cnt-police"></span>
-        </label>
-        <label class="layer-row" for="lyr-firestation">
-          <input
-            type="checkbox"
-            id="lyr-firestation"
-            onchange="toggleLayer('firestation', this.checked)"
-          />
-          <div class="dot" style="background: #ef4444"></div>
-          <span class="layer-name" data-i18n="lyr_firestation">Fire Stations</span>
-          <span class="layer-count" id="cnt-firestation"></span>
-        </label>
-        <label class="layer-row" for="lyr-airports">
-          <input
-            type="checkbox"
-            id="lyr-airports"
-            onchange="toggleLayer('airports', this.checked)"
-          />
-          <div class="dot" style="background: #60a5fa"></div>
-          <span class="layer-name" data-i18n="lyr_airports">Airports</span>
-          <span class="layer-count" id="cnt-airports"></span>
-        </label>
-        <label class="layer-row" for="lyr-airfields">
-          <input
-            type="checkbox"
-            id="lyr-airfields"
-            onchange="toggleLayer('airfields', this.checked)"
-          />
-          <div class="dot" style="background: #94a3b8"></div>
-          <span class="layer-name" data-i18n="lyr_airfields">Airfields</span>
-          <span class="layer-count" id="cnt-airfields"></span>
-        </label>
-        <label class="layer-row" for="lyr-fastfood">
-          <input
-            type="checkbox"
-            id="lyr-fastfood"
-            onchange="toggleLayer('fastfood', this.checked)"
-          />
-          <div class="dot" style="background: #b18000"></div>
-          <span class="layer-name" data-i18n="lyr_fastfood">Fast Food Chains</span>
-          <span class="layer-count" id="cnt-fastfood"></span>
-        </label>
-        <label class="layer-row" for="lyr-museum">
-          <input type="checkbox" id="lyr-museum" onchange="toggleLayer('museum', this.checked)" />
-          <div class="dot" style="background: #ba7e00"></div>
-          <span class="layer-name" data-i18n="lyr_museum">Museums</span>
-          <span class="layer-count" id="cnt-museum"></span>
-        </label>
-        <label class="layer-row" for="lyr-amusementpark">
-          <input
-            type="checkbox"
-            id="lyr-amusementpark"
-            onchange="toggleLayer('amusementpark', this.checked)"
-          />
-          <div class="dot" style="background: #db2777"></div>
-          <span class="layer-name" data-i18n="lyr_amusementpark">Amusement Parks</span>
-          <span class="layer-count" id="cnt-amusementpark"></span>
-        </label>
-      </div>
-    </div>
+    </section>
 
-    <!-- ════════ ABOUT FOOTER ════════ -->
-    <footer id="about-footer">
-      <details>
-        <summary>About this tool ▾</summary>
-        <div class="about-content">
-          <p>
-            <strong>Jet Lag Maps</strong> is a companion tool for the board game
-            <a
-              href="https://store.nebula.tv/collections/jetlag/products/hideandseek"
-              target="_blank"
-              rel="noopener"
-              >Jet Lag: The Game – Hide &amp; Seek</a
-            >, inspired by the
-            <a href="https://www.youtube.com/@jetlagthegame" target="_blank" rel="noopener"
-              >YouTube channel Jet Lag: The Game</a
-            >.
-          </p>
-          <p>
-            The tool shows interactive maps with postal code districts, train stations, hospitals,
-            landmarks, stadiums and more for any city – print-ready in A4 format. All map data comes
-            from
-            <a href="https://www.openstreetmap.org" target="_blank" rel="noopener">OpenStreetMap</a
-            >.
-          </p>
+    <!-- The transit lines card: shown in the map maker, and folded away in a game -->
+    <div id="linesCard" class="card">
+      <details id="linesDetails" open>
+        <summary><h2 data-i18n="sec_lines">Transit lines</h2></summary>
+        <div class="row maker-only">
+          <input
+            type="text"
+            id="busRouteInput"
+            class="grow"
+            autocapitalize="characters"
+            enterkeyhint="done"
+            data-i18n-placeholder="busroute_placeholder"
+          />
+          <button onclick="addBusRoute()" data-i18n="btn_add">Add</button>
         </div>
+        <div id="routeCatalog" class="maker-only"></div>
+        <div id="busRouteList" class="items"></div>
+        <button
+          class="ghost danger wide maker-only"
+          onclick="clearAllBusRoutes()"
+          data-i18n="btn_clear_lines"
+        >
+          Remove all lines
+        </button>
       </details>
-    </footer>
-
-    <!-- ════════ ERROR POPUP ════════ -->
-    <div
-      id="errorOverlay"
-      style="
-        display: none;
-        position: fixed;
-        inset: 0;
-        background: rgba(0, 0, 0, 0.55);
-        z-index: 9999;
-        align-items: center;
-        justify-content: center;
-      "
-    >
-      <div
-        style="
-          background: #161b22;
-          border: 1px solid #30363d;
-          border-radius: 10px;
-          padding: 20px 22px;
-          max-width: 480px;
-          width: 90%;
-          box-shadow: 0 8px 32px #0008;
-        "
-      >
-        <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px">
-          <span style="font-size: 18px">⚠️</span>
-          <strong style="color: #ff4138; font-size: 14px" data-i18n="err_title"
-            >Loading error</strong
-          >
-          <button
-            onclick="closeErrorPopup()"
-            style="
-              margin-left: auto;
-              background: none;
-              border: none;
-              color: #8b949e;
-              font-size: 18px;
-              cursor: pointer;
-              padding: 0 4px;
-            "
-          >
-            ✕
-          </button>
-        </div>
-        <pre
-          id="errorText"
-          style="
-            background: #0d1117;
-            border: 1px solid #21262d;
-            border-radius: 6px;
-            padding: 10px;
-            font-size: 11px;
-            color: #c9d1d9;
-            white-space: pre-wrap;
-            word-break: break-all;
-            max-height: 200px;
-            overflow-y: auto;
-            margin: 0 0 12px;
-          "
-        ></pre>
-        <button
-          id="errorCopyBtn"
-          onclick="copyErrorText()"
-          style="width: 100%; font-size: 12px"
-          data-i18n="err_copy"
-        >
-          📋 Copy error text
-        </button>
-      </div>
     </div>
 
+    <!-- ════════ TABS ════════ -->
+    <nav id="tabbar">
+      <button data-tab="map" onclick="showTab('map')">
+        <span class="tab-icon">🗺️</span><span data-i18n="tab_map">Map</span>
+      </button>
+      <button data-tab="setup" class="maker-only" onclick="showTab('setup')">
+        <span class="tab-icon">🛠️</span><span data-i18n="tab_setup">Setup</span>
+      </button>
+      <button data-tab="questions" class="game-only" onclick="showTab('questions')">
+        <span class="tab-icon">❓</span><span data-i18n="tab_questions">Questions</span>
+        <span id="tabBadgeQ" class="tab-badge"></span>
+      </button>
+      <button data-tab="stations" onclick="showTab('stations')">
+        <span class="tab-icon">🚉</span><span data-i18n="tab_stations">Stations</span>
+      </button>
+      <button data-tab="game" class="play-only" onclick="showTab('game')">
+        <span class="tab-icon">🎲</span><span data-i18n="tab_game">Game</span>
+      </button>
+      <button data-tab="more" onclick="showTab('more')">
+        <span class="tab-icon">⚙️</span><span data-i18n="tab_more">More</span>
+      </button>
+    </nav>
+
+    <!-- ════════ SCRIPTS ════════ -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/osmtogeojson@3.0.0-beta.5/osmtogeojson.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js"></script>
 
-    <!-- Load order matters: each file may only reference globals from earlier files -->
+    <!-- 1. Constants, the server, texts -->
     <script src="js/config.js"></script>
-    <!-- constants (colours, tile URLs, endpoints)   -->
     <script src="js/api.js"></script>
-    <!-- the server: apiFetch(), nominatimFetch()      -->
     <script src="js/i18n.js"></script>
-    <!-- t(), tf(), switchLang(), applyI18n()        -->
+    <!-- 2. The map and what is painted on it -->
     <script src="js/map.js"></script>
-    <!-- map object, setTileLayer()                  -->
     <script src="js/overpass.js"></script>
-    <!-- overpassFetch()                             -->
-    <script src="js/renderers.js"></script>
-    <!-- renderPLZ(), renderPOIs(), renderWater()    -->
-    <script src="js/plzfallback.js"></script>
-    <!-- postal-code fallback registry               -->
-    <script src="js/plzfallback-ch.js"></script>
-    <!-- Switzerland: swisstopo perimeters           -->
-    <script src="js/plzfallback-us.js"></script>
-    <!-- USA: Census Bureau ZCTAs                    -->
-    <script src="js/plzfallback-au.js"></script>
-    <!-- Australia: ABS Postal Areas                 -->
-    <script src="js/layers.js"></script>
-    <!-- LAYER_DEFS + layer management               -->
-    <script src="js/boundarylayers.js"></script>
-    <!-- boundary + admin level layers           -->
-    <script src="js/city.js"></script>
-    <!-- searchCity(), units (km/mi)                 -->
-    <script src="js/zoneindex.js"></script>
-    <!-- point-in-play-area test, line splitting (pure) -->
-    <script src="js/poidata.js"></script>
-    <!-- POI data sets behind the "nearest" tools     -->
+    <script src="js/geo.js"></script>
     <script src="js/mapgeom.js"></script>
-    <!-- lines and borders prepared for drawing (pure) -->
     <script src="js/mapcanvas.js"></script>
-    <!-- canvas layers: play area, lines, stations    -->
-    <script src="js/gamezone.js"></script>
-    <!-- allowed game area (mask + containment)      -->
-    <script src="js/routestops.js"></script>
-    <!-- stations along a transit line (pure helpers) -->
-    <script src="js/routecatalog.js"></script>
-    <!-- all rail lines of a city (pure helpers)     -->
-    <script src="js/busroutes.js"></script>
-    <!-- transit route lines + station dots          -->
-    <script src="js/radius.js"></script>
-
-    <script src="js/radiusquestions.js"></script>
-    <!-- radius tool, clickedPoint                   -->
-    <script src="js/measure.js"></script>
-    <!-- distance & direction, map.on('click', …)    -->
-    <script src="js/admin.js"></script>
-    <!-- admin division checker                       -->
-    <script src="js/nearestpoi.js"></script>
-    <!-- nearest POI distances                  -->
-    <script src="js/nearestchecker.js"></script>
-    <!-- same-nearest POI checker              -->
-    <script src="js/stationlength.js"></script>
-    <!-- station name length checker           -->
     <script src="js/ui.js"></script>
+    <script src="js/city.js"></script>
+    <script src="js/zoneindex.js"></script>
+    <script src="js/gamezone.js"></script>
+    <script src="js/routestops.js"></script>
+    <script src="js/routecatalog.js"></script>
+    <script src="js/busroutes.js"></script>
     <script src="js/routepicker.js"></script>
-    <!-- pick list of the city's rail lines     -->
-
     <script src="js/geolocate.js"></script>
-    <!-- sidebar, print, error popup, helpers        -->
-    <script src="js/tentacles.js"></script>
-    <!-- tentacle Voronoi questions                   -->
+    <!-- 3. Questions -->
+    <script src="js/questions.js"></script>
+    <script src="js/qengine.js"></script>
+    <script src="js/qdata.js"></script>
+    <script src="js/stations.js"></script>
+    <script src="js/qgame.js"></script>
+    <script src="js/qpaint.js"></script>
+    <script src="js/places.js"></script>
+    <script src="js/qui.js"></script>
+    <script src="js/round.js"></script>
+    <script src="js/divisions.js"></script>
+    <!-- 4. Saving, modes, the game -->
     <script src="js/dialogs.js"></script>
-    <!-- modal dialogs                               -->
     <script src="js/statemerge.js"></script>
-    <!-- map state shape, compare, merge (pure)      -->
     <script src="js/state.js"></script>
-    <!-- read / apply the map state                  -->
     <script src="js/prefetch.js"></script>
-    <!-- fetch a saved map's game data in advance    -->
     <script src="js/modes.js"></script>
-    <!-- map maker / play, start-up (bootApp)        -->
     <script src="js/maker.js"></script>
-    <!-- map maker: saved maps, the draft            -->
     <script src="js/game.js"></script>
-    <!-- play: the shared game                       -->
     <script src="js/changelog.js"></script>
-    <!-- changelog entries                           -->
 
     <script>
-      // Initialisation (js/modes.js)
       bootApp();
     </script>
   </body>

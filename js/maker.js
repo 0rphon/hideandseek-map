@@ -1,8 +1,8 @@
 'use strict';
 
 // ── Map maker ─────────────────────────────────────────────────────────────────
-// A map is a named setup – city, play area, transit lines, the layers that
-// are switched on – stored on the server (/api/presets). Games are started
+// A map is a named setup – city, game size, play area, transit lines – stored
+// on the server (/api/presets). Games are started
 // from saved maps (game.js). The map being worked on is kept as a draft in
 // this browser, so nothing is lost before "Save" – or by a reload.
 
@@ -50,6 +50,7 @@ async function enterMaker() {
         }
         makerNameInput().value = draft?.title ?? '';
         applyModeUi();
+        showLanding();
         makerRender();
 
         const hasView = restoreView();

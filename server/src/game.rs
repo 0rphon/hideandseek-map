@@ -48,13 +48,13 @@ const MAX_WAIT_SECS: u64 = 30;
 /// server answers 503 instead.
 const AUTH_QUEUE_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// The members of a game state that describe its map. Everything else is what
-/// was asked and answered during the game, and never leaves the state.
-const MAP_KEYS: [&str; 6] = ["v", "city", "layers", "bnd", "gz", "route"];
-/// The members that tell one map from another. Layers are left out on
-/// purpose: switching one on during a game is not a new map (and says
-/// something about the questions being asked).
-const MAP_IDENTITY_KEYS: [&str; 3] = ["city", "gz", "route"];
+/// The members of a game state that describe its map: the city, the size of
+/// the game, the play area, the transit lines and which administrative levels
+/// the game's divisions stand for. Everything else is what was asked and
+/// answered during the game, and never leaves the state.
+const MAP_KEYS: [&str; 6] = ["v", "city", "size", "gz", "route", "adm"];
+/// The members that tell one map from another.
+const MAP_IDENTITY_KEYS: [&str; 5] = ["city", "size", "gz", "route", "adm"];
 
 /// The map part of a game state.
 fn map_of(state: &Value) -> Value {
@@ -587,32 +587,45 @@ mod tests {
     #[test]
     fn the_map_is_the_setup_part_of_a_state() {
         let state = json!({
-            "v": 1, "city": "Berlin", "layers": ["hospital"], "bnd": ["plz"],
+            "v": 1, "city": "Berlin", "size": "M", "adm": ["1=4", "2=9"],
             "gz": ["o:R62422"], "route": ["U2", "S1"],
-            "r": ["52.5,13.4,1000"], "rq": ["1"], "tent": ["x"], "future": true,
+            "q": ["{\"id\":\"a\"}"], "out": ["52.5,13.4"], "ban": ["radar:3"],
+            "rd": ["{\"id\":\"round\"}"], "px": ["museum:n1"], "pa": [], "res": [],
+            "future": true,
         });
         let map = map_of(&state);
         assert_eq!(
             map,
             json!({
-                "v": 1, "city": "Berlin", "layers": ["hospital"], "bnd": ["plz"],
+                "v": 1, "city": "Berlin", "size": "M", "adm": ["1=4", "2=9"],
                 "gz": ["o:R62422"], "route": ["U2", "S1"],
             })
         );
-        assert_eq!(map_of(&json!({ "r": ["x"] })), json!({}));
+        assert_eq!(map_of(&json!({ "q": ["x"] })), json!({}));
 
         assert!(same_map(&map, &state));
-        // Questions and layers come and go on the same map …
+        // Questions come and go on the same map …
         assert!(same_map(
             &map,
-            &json!({ "city": "Berlin", "gz": ["o:R62422"], "route": ["U2", "S1"] })
+            &json!({
+                "city": "Berlin", "size": "M", "adm": ["1=4", "2=9"],
+                "gz": ["o:R62422"], "route": ["U2", "S1"], "q": [],
+            })
         ));
-        // … another city, play area or set (or order) of lines is another map.
+        // … another city, size, play area, set (or order) of lines or meaning
+        // of the divisions is another map.
+        let with = |key: &str, value: Value| {
+            let mut other = map.clone();
+            other[key] = value;
+            other
+        };
         for other in [
-            json!({ "city": "Potsdam", "gz": ["o:R62422"], "route": ["U2", "S1"] }),
-            json!({ "city": "Berlin", "gz": [], "route": ["U2", "S1"] }),
-            json!({ "city": "Berlin", "gz": ["o:R62422"], "route": ["S1", "U2"] }),
-            json!({ "city": "Berlin", "gz": ["o:R62422"] }),
+            with("city", json!("Potsdam")),
+            with("size", json!("L")),
+            with("gz", json!([])),
+            with("route", json!(["S1", "U2"])),
+            with("adm", json!(["1=4"])),
+            json!({ "city": "Berlin", "size": "M", "gz": ["o:R62422"], "adm": ["1=4", "2=9"] }),
         ] {
             assert!(!same_map(&map, &other), "{other}");
         }

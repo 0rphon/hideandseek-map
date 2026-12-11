@@ -1,7 +1,7 @@
 'use strict';
 
 // ── Live geolocation ──────────────────────────────────────────────────────────
-// Toggled via the 🎯 FAB. Uses watchPosition so the marker follows the player
+// Toggled with the button at the top of the map. Uses watchPosition so the marker follows the player
 // while moving. The map is centred once on the first fix; afterwards the
 // player can pan freely without the view snapping back.
 
@@ -9,6 +9,14 @@ let geoWatchId = null;
 let geoMarker = null;
 let geoAccuracyCircle = null;
 let geoHasCentered = false;
+// The last fix: { lat, lng, accuracy, at } – what "my position" means to the
+// questions (qui.js). Null while the location is off.
+let geoPosition = null;
+let geoAnnounced = false;
+let geoFailureSaid = false;
+// A fix older than this is "the last known" position (underground, say)
+const GEO_STALE_MS = 60000;
+const geoStale = () => !!geoPosition && Date.now() - geoPosition.at > GEO_STALE_MS;
 
 function toggleGeolocate() {
     if (geoWatchId !== null) {
@@ -31,9 +39,11 @@ function toggleGeolocate() {
         return;
     }
 
-    document.getElementById('locateFab').classList.add('geo-active');
+    document.getElementById('locateBtn').classList.add('geo-active');
     setStatus(t('status_geo_locating'), 'loading');
     geoHasCentered = false;
+    geoAnnounced = false;
+    geoFailureSaid = false;
 
     geoWatchId = navigator.geolocation.watchPosition(onGeoPosition, onGeoError, {
         enableHighAccuracy: true,
@@ -45,6 +55,7 @@ function toggleGeolocate() {
 function onGeoPosition(pos) {
     const latlng = [pos.coords.latitude, pos.coords.longitude];
     const accuracy = pos.coords.accuracy;
+    geoPosition = { lat: latlng[0], lng: latlng[1], accuracy, at: Date.now() };
 
     if (!geoMarker) {
         geoAccuracyCircle = L.circle(latlng, {
@@ -62,28 +73,42 @@ function onGeoPosition(pos) {
             weight: 3,
             fillColor: '#2289ff',
             fillOpacity: 1,
+            // a tap on my own position is a tap on the map
+            interactive: false,
         }).addTo(map);
     } else {
         geoAccuracyCircle.setLatLng(latlng).setRadius(accuracy);
         geoMarker.setLatLng(latlng);
     }
 
-    geoMarker.bindPopup(
-        `${latlng[0].toFixed(5)}, ${latlng[1].toFixed(5)}<br>${tf('geo_accuracy', Math.round(accuracy))}`,
-    );
-
     if (!geoHasCentered) {
         geoHasCentered = true;
-        map.setView(latlng, Math.max(map.getZoom(), 16));
+        // A question that is being put together keeps its view (qui.js)
+        const draft = typeof qDraftRecord === 'function' && qDraft ? qDraftRecord() : null;
+        if (draft) qFrame(draft);
+        else map.setView(latlng, Math.max(map.getZoom(), 16));
     }
 
-    setStatus(tf('status_geo_on', Math.round(accuracy)), 'ok');
+    if (!geoAnnounced) {
+        geoAnnounced = true;
+        setStatus(tf('status_geo_on', Math.round(accuracy)), 'ok');
+    }
+    geoFailureSaid = false;
+    if (typeof qPositionChanged === 'function') qPositionChanged();
 }
 
 function onGeoError(err) {
-    stopGeolocate();
-    const key = err.code === err.PERMISSION_DENIED ? 'status_geo_denied' : 'status_geo_failed';
-    setStatus(t(key), 'error');
+    if (err.code === err.PERMISSION_DENIED) {
+        stopGeolocate();
+        setStatus(t('status_geo_denied'), 'error');
+        return;
+    }
+    // No fix at the moment – in a tunnel, between two buildings. The watch
+    // goes on by itself, and the last position stays what "my position" is
+    // until there is a new one. Said once, not every twenty seconds.
+    if (geoFailureSaid) return;
+    geoFailureSaid = true;
+    setStatus(t(geoPosition ? 'status_geo_lost' : 'status_geo_failed'), 'error');
 }
 
 function stopGeolocate() {
@@ -99,5 +124,7 @@ function stopGeolocate() {
         map.removeLayer(geoAccuracyCircle);
         geoAccuracyCircle = null;
     }
-    document.getElementById('locateFab').classList.remove('geo-active');
+    geoPosition = null;
+    if (typeof qPositionChanged === 'function') qPositionChanged();
+    document.getElementById('locateBtn').classList.remove('geo-active');
 }

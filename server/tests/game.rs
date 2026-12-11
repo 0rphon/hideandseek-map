@@ -678,15 +678,18 @@ const MAP_PATH: &str = "/api/game/map";
 /// What a game on a map looks like, with a few questions already asked.
 fn played_state() -> Value {
     json!({
-        "v": 1, "city": "Berlin", "layers": ["hospital"], "bnd": [],
+        "v": 1, "city": "Berlin", "size": "M", "adm": ["1=4"],
         "gz": ["o:R62422"], "route": ["U2", "S1"],
-        "r": ["52.5,13.4,1000,in"], "rq": ["q1"], "tent": ["t1"],
+        "q": ["{\"a\":\"yes\",\"at\":[52.5,13.4],\"id\":\"q1\",\"k\":\"radar:3\"}"],
+        "out": ["52.50000,13.40000"], "ban": ["cat:photos"],
+        "rd": ["{\"id\":\"round\",\"s0\":1}"],
+        "px": ["museum:n1"], "pa": [], "res": [],
     })
 }
 
 fn map_part() -> Value {
     json!({
-        "v": 1, "city": "Berlin", "layers": ["hospital"], "bnd": [],
+        "v": 1, "city": "Berlin", "size": "M", "adm": ["1=4"],
         "gz": ["o:R62422"], "route": ["U2", "S1"],
     })
 }
@@ -711,13 +714,12 @@ async fn the_map_of_a_game_is_public_but_its_questions_are_not() {
     // The state itself still needs the token.
     assert_eq!(app.get(STATE_PATH).await.status, StatusCode::UNAUTHORIZED);
 
-    // Questions asked, answers given, a layer switched on, another one off:
-    // the public map stays exactly what the game was started with.
+    // Questions asked, answers given, a station ruled out, a place struck
+    // off: the public map stays exactly what the game was started with.
     let mut state = played_state();
-    state["r"] = json!(["52.5,13.4,1000,in", "52.51,13.41,500,out"]);
-    state["rq"] = json!([]);
-    state["layers"] = json!(["zoo"]);
-    state["bnd"] = json!(["plz"]);
+    state["q"] = json!(["{\"a\":\"no\",\"at\":[52.51,13.41],\"id\":\"q2\",\"k\":\"radar:1\"}"]);
+    state["out"] = json!([]);
+    state["px"] = json!(["zoo:n7"]);
     let put = app
         .put_json(
             STATE_PATH,
@@ -730,14 +732,18 @@ async fn the_map_of_a_game_is_public_but_its_questions_are_not() {
     assert_eq!(reply["mapVersion"], 1);
     assert_eq!(reply["map"], map_part());
     let text = app.get(MAP_PATH).await.text();
-    for secret in ["52.51", "zoo", "plz", "\"r\"", "\"rq\"", "\"tent\"", &token] {
+    for secret in [
+        "52.51", "zoo", "radar", "photos", "\"q\"", "\"out\"", "\"ban\"", "\"rd\"", "\"px\"",
+        &token,
+    ] {
         assert!(!text.contains(secret), "{secret} in {text}");
     }
 
-    // The game is put on another map: that one is shown from now on, with the
-    // layers it has at that moment – and still without the questions.
+    // The game is put on another map: that one is shown from now on – and
+    // still without the questions.
     state["gz"] = json!(["o:R62422", "o:R62504"]);
     state["route"] = json!(["U2"]);
+    state["size"] = json!("L");
     let put = app
         .put_json(
             STATE_PATH,
@@ -751,7 +757,7 @@ async fn the_map_of_a_game_is_public_but_its_questions_are_not() {
     assert_eq!(
         reply["map"],
         json!({
-            "v": 1, "city": "Berlin", "layers": ["zoo"], "bnd": ["plz"],
+            "v": 1, "city": "Berlin", "size": "L", "adm": ["1=4"],
             "gz": ["o:R62422", "o:R62504"], "route": ["U2"],
         })
     );

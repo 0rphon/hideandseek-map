@@ -6,40 +6,6 @@ let currentCity = null;
 // saved map state stores; the server cache makes it resolve the same for everyone.
 let cityQuery = '';
 
-// ── Unit system (metric | imperial) ──────────────────────────────────────────
-let units = 'metric';
-
-function toKm(v) {
-    return units === 'imperial' ? v * KM_PER_MILE : v;
-}
-function fromKm(km) {
-    return units === 'imperial' ? km / KM_PER_MILE : km;
-}
-function unitStr() {
-    return units === 'imperial' ? 'mi' : 'km';
-}
-function fmtDist(km) {
-    const v = fromKm(km);
-    return `${v % 1 === 0 ? v : v.toFixed(2)} ${unitStr()}`;
-}
-function fmtDistShort(km) {
-    const v = fromKm(km);
-    return `${v % 1 === 0 ? v : v.toFixed(1)} ${unitStr()}`;
-}
-function fmtNearDist(km) {
-    return km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(2)} km`;
-}
-
-function setUnits(u) {
-    units = u;
-    document.getElementById('unitKm').className = u === 'metric' ? '' : 'ghost';
-    document.getElementById('unitMi').className = u === 'imperial' ? '' : 'ghost';
-    document.getElementById('unitLabelRadius').textContent = tf('lbl_radius', unitStr());
-    document.getElementById('unitLabelStep').textContent = tf('lbl_step', unitStr());
-    // A display preference of this device – not part of the shared map state
-    localStorage.setItem('hs.units', u);
-}
-
 // ── No city: an empty map in the map maker, or no game joined ────────────────
 function clearCity() {
     currentCity = null;
@@ -47,6 +13,7 @@ function clearCity() {
     document.getElementById('cityInput').value = '';
     document.getElementById('cityHint').textContent = '';
     routeCatalogCityChanged();
+    qDataAreaChanged();
 }
 
 // ── City search via Nominatim ─────────────────────────────────────────────────
@@ -101,15 +68,9 @@ async function searchCity({ fit = true } = {}) {
             );
         }
 
-        // Reload the wanted layers for the new city (in parallel – the server
-        // cache answers at once, and limits how hard Overpass is hit otherwise)
-        const wantedIds = [...wantedLayers];
-        clearAllLayers();
-        await Promise.all(wantedIds.map((id) => layerSetWanted(id, true)));
-
         setStatus(tf('status_map', best.display_name.split(',')[0]), 'ok');
+        qDataAreaChanged();
         updatePermalink();
-        reloadActiveBoundaryLayers();
     } catch (e) {
         setStatus(tf('status_err', e.message), 'error');
     }

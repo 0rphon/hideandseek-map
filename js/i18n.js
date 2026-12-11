@@ -18,21 +18,14 @@ function switchLang(lang) {
     window.location.reload();
 }
 
-// ── Translate all data-i18n elements in the DOM ───────────────────────────────
+// ── Translate everything in the page that carries a text key ──────────────────
+//   data-i18n="key"              the element's text
+//   data-i18n-title="key"        its tooltip and its name for screen readers
+//   data-i18n-placeholder="key"  the hint inside an input
 function applyI18n() {
     document.querySelectorAll('[data-i18n]').forEach((el) => {
         el.textContent = t(el.dataset.i18n);
     });
-    document.getElementById('clickCoords').textContent = t('coord_hint');
-    document.getElementById('unitLabelRadius').textContent = tf('lbl_radius', unitStr());
-    document.getElementById('unitLabelStep').textContent = tf('lbl_step', unitStr());
-    document.getElementById('status').textContent = t('status_ready');
-    document.getElementById('cityInput').placeholder = t('city_placeholder');
-    document.getElementById('manualLat').placeholder = t('lat_placeholder');
-    document.getElementById('manualLng').placeholder = t('lng_placeholder');
-    document.getElementById('btnDE').className = _activeLang === 'de' ? '' : 'ghost';
-    document.getElementById('btnEN').className = _activeLang === 'en' ? '' : 'ghost';
-
     document.querySelectorAll('[data-i18n-title]').forEach((el) => {
         const text = t(el.dataset.i18nTitle);
         el.title = text;
@@ -40,5 +33,8 @@ function applyI18n() {
     });
     document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
         el.placeholder = t(el.dataset.i18nPlaceholder);
+    });
+    document.querySelectorAll('#langPicker button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.lang === _activeLang);
     });
 }

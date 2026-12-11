@@ -131,6 +131,99 @@ function extractRouteStops(data) {
     return clusterStopPoints(collectRouteStopPoints(data));
 }
 
+// ── The stations of the whole map ─────────────────────────────────────────────
+// Every line brings its own stops; a station where several lines meet is in
+// each of them. For the game there has to be one entry per station – "the
+// stations a hider can be at" – so the stops of all lines are merged by the
+// same two rules as above.
+// lines: [{ ref, stops: [{ name, lat, lng }, …] }, …]
+// → [{ id, name, lat, lng, lines: [ref, …], spread, stops: [stop, …] }]
+//   lat / lng: the middle of its stops; spread: how far (m) the farthest of
+//   them is from there; id: its position, stable while the lines stay the same
+function mergeLineStations(lines) {
+    const entries = [];
+    for (const line of lines) {
+        for (const stop of line.stops) entries.push({ stop, ref: line.ref });
+    }
+    if (!entries.length) return [];
+
+    const parent = entries.map((_, i) => i);
+    const find = (i) => {
+        while (parent[i] !== i) {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        return i;
+    };
+
+    // Only stops in the same or a neighbouring cell can be near enough
+    const midLat = entries.reduce((s, e) => s + e.stop.lat, 0) / entries.length;
+    const dLat = STOP_SAME_NAME_M / 111320;
+    const dLng = STOP_SAME_NAME_M / (111320 * Math.max(0.05, Math.cos((midLat * Math.PI) / 180)));
+    const cells = new Map();
+    const cellOf = (stop) => [Math.floor(stop.lat / dLat), Math.floor(stop.lng / dLng)];
+    entries.forEach((entry, i) => {
+        const [cy, cx] = cellOf(entry.stop);
+        const name = entry.stop.name.toLowerCase();
+        for (let y = cy - 1; y <= cy + 1; y++) {
+            for (let x = cx - 1; x <= cx + 1; x++) {
+                for (const j of cells.get(`${y}/${x}`) ?? []) {
+                    const other = entries[j].stop;
+                    const d = stopDistanceM(entry.stop, other);
+                    const sameName = name !== '' && other.name.toLowerCase() === name;
+                    if (d <= STOP_MERGE_M || (sameName && d <= STOP_SAME_NAME_M)) {
+                        parent[find(i)] = find(j);
+                    }
+                }
+            }
+        }
+        const key = `${cy}/${cx}`;
+        if (cells.has(key)) cells.get(key).push(i);
+        else cells.set(key, [i]);
+    });
+
+    const groups = new Map();
+    entries.forEach((entry, i) => {
+        const root = find(i);
+        if (!groups.has(root)) groups.set(root, []);
+        groups.get(root).push(entry);
+    });
+
+    const stations = [];
+    for (const group of groups.values()) {
+        const lat = group.reduce((s, e) => s + e.stop.lat, 0) / group.length;
+        const lng = group.reduce((s, e) => s + e.stop.lng, 0) / group.length;
+        const counts = new Map();
+        for (const { stop } of group) {
+            if (stop.name) counts.set(stop.name, (counts.get(stop.name) ?? 0) + 1);
+        }
+        let name = '';
+        let best = 0;
+        for (const [n, c] of counts) {
+            if (c > best) {
+                best = c;
+                name = n;
+            }
+        }
+        stations.push({
+            id: `${lat.toFixed(5)},${lng.toFixed(5)}`,
+            name,
+            lat,
+            lng,
+            lines: [...new Set(group.map((e) => e.ref))],
+            spread: Math.max(...group.map((e) => stopDistanceM({ lat, lng }, e.stop))),
+            stops: group.map((e) => e.stop),
+        });
+    }
+    return stations.sort((a, b) => a.name.localeCompare(b.name) || a.lat - b.lat || a.lng - b.lng);
+}
+
 if (typeof module !== 'undefined') {
-    module.exports = { extractRouteStops, collectRouteStopPoints, clusterStopPoints };
+    module.exports = {
+        extractRouteStops,
+        collectRouteStopPoints,
+        clusterStopPoints,
+        mergeLineStations,
+        stopDistanceM,
+    };
 }

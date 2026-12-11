@@ -27,13 +27,9 @@ function withStateLock(fn) {
 function serialiseState() {
     return normaliseState({
         city: cityQuery,
-        layers: layersSerialise(),
-        bnd: boundarySerialise(),
         gz: gzSerialise(),
         route: busRouteSerialise(),
-        r: radiusSerialise(),
-        rq: rqSerialise(),
-        tent: tentSerialise(),
+        ...qSerialise(), // size, divisions, and everything of the game (qgame.js)
     });
 }
 
@@ -49,14 +45,13 @@ async function applyStateLocked(target, { fit = true } = {}) {
         // 1) Removals first (all synchronous) – nothing that is about to go
         //    gets reloaded when the city changes.
         let cur = serialiseState();
-        listDiff(cur.layers, target.layers).remove.forEach((id) => layerSetWanted(id, false));
-        listDiff(cur.bnd, target.bnd).remove.forEach((id) => boundarySetWanted(id, false));
         listDiff(cur.gz, target.gz).remove.forEach(gzRemoveBySpec);
         listDiff(cur.route, target.route).remove.forEach(busRouteRemoveBySpec);
-        listDiff(cur.r, target.r).remove.forEach(radiusRemoveBySpec);
-        listDiff(cur.tent, target.tent).remove.forEach(tentRemoveBySpec);
 
-        // 2) City – everything below is looked up inside its bounding box
+        // 2) The game – plain data, taken over as it is
+        qApplyState(target);
+
+        // 3) City – everything below is looked up inside its bounding box
         if (!target.city) {
             clearCity();
         } else if (target.city !== cityQuery || !currentCity) {
@@ -65,20 +60,12 @@ async function applyStateLocked(target, { fit = true } = {}) {
             await searchCity({ fit });
         }
 
-        // 3) Additions, in parallel (answered from the server cache)
+        // 4) Additions, in parallel (answered from the server cache)
         cur = serialiseState();
-        const jobs = [
-            ...listDiff(cur.layers, target.layers).add.map((id) => layerSetWanted(id, true)),
-            ...listDiff(cur.bnd, target.bnd).add.map((id) => boundarySetWanted(id, true)),
+        await Promise.all([
             ...listDiff(cur.gz, target.gz).add.map(gzAddFromSpec),
             ...listDiff(cur.route, target.route).add.map(busRouteAddFromSpec),
-            ...listDiff(cur.tent, target.tent).add.map(tentAddFromSpec),
-        ];
-        listDiff(cur.r, target.r).add.forEach(radiusAddFromSpec);
-        const rq = listDiff(cur.rq, target.rq);
-        if (rq.add.length || rq.remove.length) rqApplySpecs(target.rq);
-
-        await Promise.all(jobs);
+        ]);
     } finally {
         applyingState = false;
         // Lines that could not be fetched get further attempts, now that the
@@ -90,8 +77,8 @@ async function applyStateLocked(target, { fit = true } = {}) {
 }
 
 // ── Change notification ───────────────────────────────────────────────────────
-// Every tool calls updatePermalink() after it changed something (the name is
-// from the time when the URL was the only place the state lived).
+// Whatever changed something that is saved calls updatePermalink() (the name
+// is from the time when the URL was the only place the state lived).
 function updatePermalink() {
     if (appMode === 'boot' || applyingState) return;
     scheduleStateFlush();
@@ -172,16 +159,13 @@ function restoreView() {
 
 // ── Display preferences of this device ────────────────────────────────────────
 function restorePrefs() {
-    if (localStorage.getItem('hs.units') === 'imperial') setUnits('imperial');
-
+    document.querySelectorAll('#unitPicker button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.unit === units);
+    });
     const styleKey = localStorage.getItem('hs.style');
     if (styleKey && TILE_LAYERS[styleKey]) {
         setTileLayer(styleKey);
-        document.querySelectorAll('.style-opt').forEach((b) => {
-            b.classList.toggle('active', b.dataset.tile === styleKey);
-        });
+        document.getElementById('styleSelect').value = styleKey;
     }
-
-    const cb = document.getElementById('routeStopsToggle');
-    if (cb) cb.checked = showRouteStops;
+    document.getElementById('routeStopsToggle').checked = showRouteStops;
 }
