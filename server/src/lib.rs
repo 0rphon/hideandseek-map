@@ -35,9 +35,7 @@ use axum::{
     routing::{get, post},
     Router,
 };
-use tower_http::{
-    compression::CompressionLayer, services::ServeDir, set_header::SetResponseHeaderLayer,
-};
+use tower_http::{compression::CompressionLayer, set_header::SetResponseHeaderLayer};
 
 pub use config::{Config, ConfigError, DEFAULT_BIND};
 pub use health::health_check;
@@ -61,7 +59,7 @@ pub(crate) struct AppState {
     presets: PresetStore,
     overpass: Overpass,
     nominatim: Nominatim,
-    static_files: ServeDir,
+    site: static_files::Site,
 }
 
 pub(crate) type Shared = Arc<AppState>;
@@ -127,7 +125,7 @@ pub async fn build_app(mut config: Config) -> Result<Router, BoxError> {
             Duration::from_millis(config.nominatim_min_interval_ms),
             Duration::from_secs(config.nominatim_request_timeout_secs),
         ),
-        static_files: ServeDir::new(&config.static_dir),
+        site: static_files::Site::new(&config.static_dir),
     });
     Ok(router(state))
 }

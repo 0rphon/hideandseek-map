@@ -80,6 +80,98 @@ body.mode-boot #hud {
     visibility: hidden;
 }
 
+/* ── Starting (index.html: start-up watch) ───────────────────────────────── */
+/* Where the tab bar will be: a sign of life … */
+#boot {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 2000;
+    display: grid;
+    place-items: center;
+    height: calc(var(--tab-h) + var(--safe-b));
+    padding-bottom: var(--safe-b);
+}
+
+body:not(.mode-boot):not(.boot-failed) #boot {
+    display: none;
+}
+
+.boot-spinner {
+    width: 22px;
+    height: 22px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: boot-spin 0.9s linear infinite;
+}
+
+@keyframes boot-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .boot-spinner {
+        animation-duration: 4s;
+    }
+}
+
+/* … and over everything, what went wrong, if it does not start */
+body.boot-failed #boot {
+    inset: 0;
+    z-index: 4000;
+    height: auto;
+    padding: calc(var(--safe-t) + 16px) 16px calc(var(--safe-b) + 16px);
+    overflow-y: auto;
+    background: rgba(1, 4, 9, 0.6);
+}
+
+body.boot-failed .boot-spinner {
+    display: none;
+}
+
+#bootFail {
+    width: 100%;
+    max-width: 420px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--panel);
+}
+
+#bootFail h2 {
+    margin: 0 0 8px;
+    font-size: 18px;
+}
+
+#bootFail button {
+    margin-top: 8px;
+}
+
+#bootFail .hint {
+    margin: 10px 0 0;
+}
+
+#bootProblem {
+    max-height: 30vh;
+    margin: 0 0 4px;
+    padding: 8px 10px;
+    overflow: auto;
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--muted);
+    font:
+        12px/1.4 ui-monospace,
+        monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+#bootProblem:empty {
+    display: none;
+}
+
 /* ── Controls ────────────────────────────────────────────────────────────── */
 button,
 input,

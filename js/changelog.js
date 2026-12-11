@@ -1,6 +1,10 @@
 const CHANGELOG = [
     {
         date: '2026-12-10',
+        text: 'Fixed: after an update, a device could be left with the map and nothing else (it had the new page but still held scripts of the version before). Updates now always arrive whole. And should the app not be able to start, it says why and offers to try again instead of showing an empty map',
+    },
+    {
+        date: '2026-12-10',
         text: 'Rebuilt from the ground up for playing on a phone. All 80 questions of the game are there, sorted by category and game size: pick one, see what each possible answer would leave of the stations before you spend it, ask (the text for the hider is copied for you), then tap the answer. The map greys out what is ruled out and counts the stations that are still possible',
     },
     {

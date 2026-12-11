@@ -43,8 +43,12 @@ async fn serves_the_site() {
         let reply = app.get(path).await;
         assert_eq!(reply.status, StatusCode::OK, "{path}");
         assert_eq!(reply.text(), INDEX_HTML);
-        assert_eq!(reply.header("content-type"), Some("text/html"));
-        assert_eq!(reply.header("cache-control"), Some("no-cache"));
+        assert_eq!(
+            reply.header("content-type"),
+            Some("text/html; charset=utf-8")
+        );
+        // The page is fetched anew every time (see static_files.rs).
+        assert_eq!(reply.header("cache-control"), Some("no-store"));
         assert_eq!(reply.header("x-content-type-options"), Some("nosniff"));
         // Tile servers want to see the Referer; we must not restrict it.
         assert_eq!(reply.header("referrer-policy"), None);
@@ -68,9 +72,11 @@ async fn serves_the_site() {
     assert_eq!(app.get("/langs/").await.text(), "<p>langs</p>");
 
     // HEAD works, without a body.
-    let head = send(app.http.head(app.url("/js/map.js"))).await;
-    assert_eq!(head.status, StatusCode::OK);
-    assert!(head.body.is_empty());
+    for path in ["/js/map.js", "/"] {
+        let head = send(app.http.head(app.url(path))).await;
+        assert_eq!(head.status, StatusCode::OK, "{path}");
+        assert!(head.body.is_empty(), "{path}");
+    }
 
     // Revalidation: unchanged files are a 304.
     let validator = script
@@ -116,6 +122,194 @@ async fn serves_the_site() {
     let reply = send(app.http.request(Method::DELETE, app.url("/style.css"))).await;
     assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
     assert!(app.static_dir.join("style.css").exists());
+}
+
+const KEEP_FOREVER: &str = "public, max-age=31536000, immutable";
+
+/// The addresses the page gives its own files: `(stamp, file)` of each
+/// `_v/<stamp>/<file>` in it.
+fn named_files(page: &str) -> Vec<(String, String)> {
+    page.split("=\"_v/")
+        .skip(1)
+        .map(|rest| {
+            let address = rest.split('"').next().unwrap();
+            let (stamp, file) = address.split_once('/').unwrap();
+            (stamp.to_owned(), file.to_owned())
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_page_names_its_files_by_their_content() {
+    let app = site().await;
+    let root = &app.static_dir;
+    std::fs::write(
+        root.join("index.html"),
+        concat!(
+            "<!doctype html>\n",
+            "<link rel=\"stylesheet\" href=\"https://cdn.example/lib.css\" />\n",
+            "<link rel=\"stylesheet\" href=\"style.css\" />\n",
+            "<script src=\"https://cdn.example/lib.js\"></script>\n",
+            "<script src=\"js/map.js\"></script>\n",
+            "<script src=\"js/missing.js\"></script>\n",
+            "<script>start();</script>\n",
+        ),
+    )
+    .unwrap();
+
+    let page = app.get("/").await;
+    assert_eq!(page.header("cache-control"), Some("no-store"));
+    let text = page.text();
+    let named = named_files(&text);
+    assert_eq!(
+        named
+            .iter()
+            .map(|(_, file)| file.as_str())
+            .collect::<Vec<_>>(),
+        ["style.css", "js/map.js"]
+    );
+    for (stamp, _) in &named {
+        assert_eq!(stamp.len(), 12, "{stamp}");
+        assert!(stamp.chars().all(|c| c.is_ascii_hexdigit()), "{stamp}");
+    }
+    assert_ne!(named[0].0, named[1].0, "one stamp per file");
+    // Everything else is as it was written.
+    assert!(text.contains("href=\"https://cdn.example/lib.css\""));
+    assert!(text.contains("src=\"https://cdn.example/lib.js\""));
+    assert!(text.contains("src=\"js/missing.js\""));
+    assert!(text.contains("<script>start();</script>"));
+    assert_eq!(
+        text.replace(&format!("_v/{}/", named[0].0), "")
+            .replace(&format!("_v/{}/", named[1].0), ""),
+        std::fs::read_to_string(root.join("index.html")).unwrap()
+    );
+    // The same page again names the same addresses.
+    assert_eq!(named_files(&app.get("/index.html").await.text()), named);
+
+    // An address that matches its file may be kept for good …
+    let (stamp, _) = &named[1];
+    let address = format!("/_v/{stamp}/js/map.js");
+    let script = app.get(&address).await;
+    assert_eq!(script.status, StatusCode::OK);
+    assert!(script.text().starts_with("'use strict';"));
+    assert!(script
+        .header("content-type")
+        .is_some_and(|t| t.contains("javascript")));
+    assert_eq!(script.header("cache-control"), Some(KEEP_FOREVER));
+    assert_eq!(script.header("x-content-type-options"), Some("nosniff"));
+    let css = app.get(&format!("/_v/{}/style.css", named[0].0)).await;
+    assert_eq!(css.text(), "body { margin: 0 }");
+    assert_eq!(css.header("cache-control"), Some(KEEP_FOREVER));
+    // … also when asked whether it changed, and compressed.
+    let validator = script.header("last-modified").unwrap().to_owned();
+    let again = send(
+        app.http
+            .get(app.url(&address))
+            .header(header::IF_MODIFIED_SINCE, validator),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+    assert_eq!(again.header("cache-control"), Some(KEEP_FOREVER));
+    let gzipped = send(
+        app.http
+            .get(app.url(&address))
+            .header(header::ACCEPT_ENCODING, "gzip"),
+    )
+    .await;
+    assert_eq!(gzipped.header("content-encoding"), Some("gzip"));
+    assert_eq!(gzipped.header("cache-control"), Some(KEEP_FOREVER));
+
+    // The plain address still works, and is checked on every load.
+    assert_eq!(
+        app.get("/js/map.js").await.header("cache-control"),
+        Some("no-cache")
+    );
+    // A stamp that is not the file's: the file, but not for keeping.
+    for wrong in ["000000000000", &named[0].0, "x", ""] {
+        let reply = app.get(&format!("/_v/{wrong}/js/map.js")).await;
+        assert_eq!(reply.status, StatusCode::OK, "{wrong}");
+        assert!(reply.text().starts_with("'use strict';"));
+        assert_eq!(reply.header("cache-control"), Some("no-cache"), "{wrong}");
+    }
+    // Nothing there: a 404 that nobody keeps.
+    for path in [
+        &format!("/_v/{stamp}/js/nope.js"),
+        &format!("/_v/{stamp}/"),
+        &format!("/_v/{stamp}/langs/"),
+        &format!("/_v/{stamp}"),
+        "/_v/",
+        "/_v",
+    ] {
+        let reply = app.get(path).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(reply.header("cache-control"), Some("no-cache"), "{path}");
+    }
+
+    // The file changes: the page names a new address, and the old one is no
+    // longer for keeping (it holds the new file now).
+    std::fs::write(
+        root.join("js").join("map.js"),
+        "'use strict';\nconsole.log('second version');\n",
+    )
+    .unwrap();
+    let renamed = named_files(&app.get("/").await.text());
+    assert_eq!(renamed[0], named[0], "style.css did not change");
+    assert_ne!(renamed[1].0, named[1].0, "map.js did");
+    let new = app.get(&format!("/_v/{}/js/map.js", renamed[1].0)).await;
+    assert!(new.text().contains("second version"));
+    assert_eq!(new.header("cache-control"), Some(KEEP_FOREVER));
+    let old = app.get(&address).await;
+    assert!(old.text().contains("second version"));
+    assert_eq!(old.header("cache-control"), Some("no-cache"));
+
+    // Same size, same content as before → the first address again.
+    std::fs::write(
+        root.join("js").join("map.js"),
+        format!("'use strict';\n{}", "console.log('tile');\n".repeat(200)),
+    )
+    .unwrap();
+    assert_eq!(named_files(&app.get("/").await.text()), named);
+}
+
+#[tokio::test]
+async fn versioned_addresses_reach_nothing_else() {
+    let app = site().await;
+    for path in [
+        "/_v/x/.env",
+        "/_v/x/.git/config",
+        "/_v/.x/style.css",
+        "/_v/x/js/.hidden.js",
+        "/_v/x/%2eenv",
+        "/_v/x/../secret.txt",
+        "/_v/x/../../secret.txt",
+        "/_v/../secret.txt",
+        "/_v/x/%2e%2e/secret.txt",
+        "/_v/x/%2e%2e/%2e%2e/secret.txt",
+        "/_v/x/..%2fsecret.txt",
+        "/_v/x/..%2f..%2fsecret.txt",
+        "/_v/x/..%5c..%5csecret.txt",
+        "/_v/x/%252e%252e/secret.txt",
+        "/_v/x//secret.txt",
+        "/_v/x//etc/passwd",
+        "/_v/x/%2Fetc/passwd",
+        "/_v/x/%2Fetc%2Fpasswd",
+        "/_v/x/js/map.js%00/../../secret.txt",
+        "/_v/x/%ff",
+        "/_v/x/api/status",
+    ] {
+        let (status, text) = raw_get(app.addr, path).await;
+        assert_eq!(status, 404, "{path}");
+        assert!(!text.contains(SECRET), "{path} leaked the secret");
+        assert!(!text.contains("root:"), "{path}");
+        assert!(
+            !text.to_ascii_lowercase().contains("immutable"),
+            "{path} would be kept"
+        );
+    }
+    // The helper itself works.
+    let (status, text) = raw_get(app.addr, "/_v/x/style.css").await;
+    assert_eq!(status, 200);
+    assert!(text.ends_with("body { margin: 0 }"));
 }
 
 #[tokio::test]

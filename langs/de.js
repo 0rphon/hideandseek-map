@@ -27,6 +27,14 @@ const LANG_DE = {
     err_network: 'Server nicht erreichbar: {0}',
     err_name_required: 'Bitte einen Namen eingeben.',
     err_password_required: 'Bitte ein Passwort eingeben.',
+    boot_failed_title: 'Die App startet nicht',
+    boot_failed_body: 'Etwas hindert sie am Starten. Oft hilft ein neuer Versuch.',
+    boot_slow:
+        'Sie startet seit mehr als einer halben Minute – die Verbindung ist vielleicht langsam, oder der Server antwortet nicht.',
+    boot_retry: 'Erneut versuchen',
+    boot_reset: 'Dieses Gerät zurücksetzen und erneut versuchen',
+    boot_reset_hint:
+        'Zurücksetzen vergisst, was dieses Gerät sich gemerkt hat: seine Einstellungen, dass es dem Spiel beigetreten ist, und eine noch nicht gespeicherte Karte. Das Spiel und die gespeicherten Karten auf dem Server bleiben, wie sie sind.',
     server_down_title: 'Server nicht erreichbar',
     server_down_body:
         'Ohne ihren Server funktioniert die Karte nicht. Prüfe die Verbindung oder ob der Server läuft, dann versuche es noch einmal.',

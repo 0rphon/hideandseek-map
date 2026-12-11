@@ -27,6 +27,14 @@ const LANG_EN = {
     err_network: 'Server not reachable: {0}',
     err_name_required: 'Please enter a name.',
     err_password_required: 'Please enter a password.',
+    boot_failed_title: 'The app is not starting',
+    boot_failed_body: 'Something is keeping it from starting. Trying again often helps.',
+    boot_slow:
+        'It has been starting for more than half a minute – the connection may be slow, or the server is not answering.',
+    boot_retry: 'Try again',
+    boot_reset: 'Reset this device and try again',
+    boot_reset_hint:
+        'Resetting forgets what this device remembers: its settings, that it joined the game, and a map that was not saved yet. The game and the saved maps on the server stay as they are.',
     server_down_title: 'Server not reachable',
     server_down_body:
         'The map cannot work without its server. Check your connection, or whether the server is running, then try again.',

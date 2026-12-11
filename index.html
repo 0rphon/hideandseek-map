@@ -13,6 +13,102 @@
       content="Self-hosted companion for Jet Lag: The Game – Hide &amp; Seek: build a map, then play one shared game on it."
     />
 
+    <script>
+      // ── Start-up watch ──────────────────────────────────────────────────────
+      // The app is there once every script below has arrived and bootApp()
+      // (js/modes.js) is through; <body> starts as "mode-boot" and shows the
+      // map alone. If that goes wrong – a file does not arrive, an error on the
+      // way, no end in sight – this says so (#boot below) instead of leaving
+      // an empty map. It needs nothing but itself.
+      const bootProblems = [];
+      let bootOver = false;
+      let bootBroken = false; // a file is missing: nothing can make up for that
+      const booting = () => !bootOver;
+
+      function bootFailed(problem) {
+        if (!booting()) return;
+        let text = String(problem?.message ?? problem);
+        if (problem?.name && problem?.message) text = `${problem.name}: ${text}`;
+        // where: the first lines of the stack that are not the message again
+        const where = String(problem?.stack ?? "")
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line && !line.includes(String(problem.message)))
+          .slice(0, 3);
+        text = [text, ...where].join("\n");
+        text = text.replaceAll(location.origin + "/", "").replace(/_v\/[0-9a-f]+\//g, "");
+        if (!bootProblems.includes(text)) bootProblems.push(text);
+        bootShow();
+      }
+
+      // (also runs right after #boot, for what failed before it existed)
+      function bootShow(slow = false) {
+        const card = document.getElementById("bootFail");
+        if (!card || !booting() || !(slow || bootProblems.length)) return;
+        // In the user's language, if the texts made it (else in English)
+        let texts = null;
+        try {
+          texts = LANG;
+        } catch (_) {
+          /* not there, or the script that sets it failed */
+        }
+        for (const el of card.querySelectorAll("[data-i18n]")) {
+          if (texts?.[el.dataset.i18n]) el.textContent = texts[el.dataset.i18n];
+        }
+        if (slow) document.getElementById("bootSlow").hidden = false;
+        document.getElementById("bootProblem").textContent = bootProblems.join("\n\n");
+        card.hidden = false;
+        document.body.classList.add("boot-failed");
+      }
+
+      // bootApp() is through: whatever came up on the way did not stop it
+      function bootDone() {
+        if (bootBroken) return;
+        bootOver = true;
+        document.getElementById("bootFail").hidden = true;
+        document.body.classList.remove("boot-failed");
+      }
+
+      // Forget what this device remembers of the app, then start over
+      function bootResetDevice() {
+        try {
+          for (const key of Object.keys(localStorage)) {
+            if (key.startsWith("hs.") || key === "colorMode") localStorage.removeItem(key);
+          }
+          sessionStorage.clear();
+        } catch (_) {
+          /* no storage – nothing to forget */
+        }
+        location.reload();
+      }
+
+      window.addEventListener(
+        "error",
+        (event) => {
+          const el = event.target;
+          const file =
+            el instanceof HTMLScriptElement
+              ? el.src
+              : el instanceof HTMLLinkElement && el.rel === "stylesheet"
+                ? el.href
+                : null;
+          if (file) {
+            bootBroken = true;
+            bootFailed(`not loaded: ${file}`);
+          } else if (event instanceof ErrorEvent && !event.message.startsWith("ResizeObserver")) {
+            bootFailed(event.error ?? `${event.message} (${event.filename}:${event.lineno})`);
+          }
+        },
+        true,
+      );
+      window.addEventListener("unhandledrejection", (event) => bootFailed(event.reason));
+      // Half a minute and still nothing to see (a dialog is the app talking)
+      setTimeout(() => {
+        const nothing = document.body.classList.contains("mode-boot");
+        if (nothing && !document.querySelector(".dlg-overlay")) bootShow(true);
+      }, 30000);
+    </script>
+
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <link rel="stylesheet" href="style.css" />
 
@@ -34,6 +130,35 @@
 
   <body class="mode-boot">
     <div id="map"></div>
+
+    <!-- ════════ STARTING: a sign of life, and what went wrong if it does not ════════ -->
+    <div id="boot">
+      <div class="boot-spinner" aria-hidden="true"></div>
+      <div id="bootFail" role="alert" hidden>
+        <h2 data-i18n="boot_failed_title">The app is not starting</h2>
+        <p data-i18n="boot_failed_body">
+          Something is keeping it from starting. Trying again often helps.
+        </p>
+        <p id="bootSlow" data-i18n="boot_slow" hidden>
+          It has been starting for more than half a minute – the connection may be slow, or the
+          server is not answering.
+        </p>
+        <pre id="bootProblem"></pre>
+        <button class="primary wide" onclick="location.reload()" data-i18n="boot_retry">
+          Try again
+        </button>
+        <button class="wide" onclick="bootResetDevice()" data-i18n="boot_reset">
+          Reset this device and try again
+        </button>
+        <p class="hint" data-i18n="boot_reset_hint">
+          Resetting forgets what this device remembers: its settings, that it joined the game, and a
+          map that was not saved yet. The game and the saved maps on the server stay as they are.
+        </p>
+      </div>
+    </div>
+    <script>
+      bootShow(); // what went wrong before there was a place to say it
+    </script>
 
     <!-- ════════ ON THE MAP: what is left, the clock, my position ════════ -->
     <div id="topbar">
@@ -437,7 +562,7 @@
     <script src="js/changelog.js"></script>
 
     <script>
-      bootApp();
+      bootApp().then(bootDone, bootFailed);
     </script>
   </body>
 </html>
